@@ -33,7 +33,9 @@ void memory_gc(void);
 
 /* get peak physical memory usage in bytes
  * With MMAP: actual physical memory via demand paging
- * Without MMAP: total allocated size (capped at 512MB)
+ * On Windows: total arena size (up to 4 GiB), all of which is committed upfront
+ *             even though physical pages are only assigned on first access
+ * Otherwise: total allocated size (capped at 512MB)
  */
 uint64_t memory_get_usage(void);
 

@@ -22,6 +22,10 @@
 #include <unistd.h> /* sbrk */
 #endif
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include "io.h"
 #include "log.h"
 
@@ -363,8 +367,21 @@ memory_t *memory_new(uint64_t size)
     memory_mirrored = memory_map_mirrors(guard);
     if (guard && !memory_mirrored)
         rv_log_warn("Guest addresses will not wrap at 4 GiB in native code");
+#elif defined(_WIN32)
+    /* Windows assigns zeroed physical pages on first access, but charges the
+     * whole arena against the system commit limit upfront.
+     */
+    data_memory_base =
+        VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!data_memory_base) {
+        rv_log_error("VirtualAlloc failed for %llu bytes: %lu",
+                     (unsigned long long) size, GetLastError());
+        free(mem);
+        return NULL;
+    }
+    data_memory_size = size;
 #else
-    /* Fallback for systems without mmap (e.g., Windows, Emscripten).
+    /* Fallback for systems without mmap (e.g., Emscripten).
      * Cannot use demand paging - physical memory is allocated upfront.
      * Limit to 512MB to avoid excessive memory consumption.
      * Build with HAVE_MMAP=1 for larger address spaces.
@@ -434,6 +451,8 @@ void memory_delete(memory_t *mem)
     const size_t guard = memory_mirror_size(mem->mem_size);
     munmap(mem->mem_base - guard, mem->mem_size + 2 * guard);
     memory_mirrored = false;
+#elif defined(_WIN32)
+    VirtualFree(mem->mem_base, 0, MEM_RELEASE);
 #else
     free(mem->mem_base);
 #endif
@@ -447,7 +466,8 @@ void memory_delete(memory_t *mem)
 
 /* Return peak physical memory usage in bytes.
  * With MMAP: Returns actual physical memory allocated via demand paging.
- * Without MMAP: Returns total allocated size (no demand paging available).
+ * Without MMAP: Returns total arena size, as page usage is not tracked. On
+ * Windows this is the commit charge, not the physical memory in use.
  */
 uint64_t memory_get_usage(void)
 {

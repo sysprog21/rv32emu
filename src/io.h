@@ -33,7 +33,8 @@ void memory_gc(void);
 
 /* get peak physical memory usage in bytes
  * With MMAP: actual physical memory via demand paging
- * Without MMAP: total allocated size (capped at 512MB)
+ * On Windows: peak working set of the whole process, not only guest pages
+ * Otherwise: total allocated size (capped at 512MB)
  */
 uint64_t memory_get_usage(void);
 

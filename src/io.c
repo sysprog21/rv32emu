@@ -22,6 +22,12 @@
 #include <unistd.h> /* sbrk */
 #endif
 
+#if defined(_WIN32)
+#include <windows.h>
+/* <psapi.h> requires <windows.h> first */
+#include <psapi.h>
+#endif
+
 #include "io.h"
 #include "log.h"
 
@@ -363,8 +369,21 @@ memory_t *memory_new(uint64_t size)
     memory_mirrored = memory_map_mirrors(guard);
     if (guard && !memory_mirrored)
         rv_log_warn("Guest addresses will not wrap at 4 GiB in native code");
+#elif defined(_WIN32)
+    /* Windows assigns zeroed physical pages on first access, but charges the
+     * whole arena against the system commit limit upfront.
+     */
+    data_memory_base =
+        VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!data_memory_base) {
+        rv_log_error("VirtualAlloc failed for %llu bytes: %lu",
+                     (unsigned long long) size, GetLastError());
+        free(mem);
+        return NULL;
+    }
+    data_memory_size = size;
 #else
-    /* Fallback for systems without mmap (e.g., Windows, Emscripten).
+    /* Fallback for systems without mmap (e.g., Emscripten).
      * Cannot use demand paging - physical memory is allocated upfront.
      * Limit to 512MB to avoid excessive memory consumption.
      * Build with HAVE_MMAP=1 for larger address spaces.
@@ -434,6 +453,8 @@ void memory_delete(memory_t *mem)
     const size_t guard = memory_mirror_size(mem->mem_size);
     munmap(mem->mem_base - guard, mem->mem_size + 2 * guard);
     memory_mirrored = false;
+#elif defined(_WIN32)
+    VirtualFree(mem->mem_base, 0, MEM_RELEASE);
 #else
     free(mem->mem_base);
 #endif
@@ -447,7 +468,9 @@ void memory_delete(memory_t *mem)
 
 /* Return peak physical memory usage in bytes.
  * With MMAP: Returns actual physical memory allocated via demand paging.
- * Without MMAP: Returns total allocated size (no demand paging available).
+ * On Windows: Returns the peak working set of the whole process, as guest page
+ * usage is not tracked yet.
+ * Otherwise: Returns total arena size (no demand paging available).
  */
 uint64_t memory_get_usage(void)
 {
@@ -458,6 +481,16 @@ uint64_t memory_get_usage(void)
         atomic_load_explicit(&peak_chunks, memory_order_relaxed);
     uint32_t chunks = (peak < max_chunks) ? peak : max_chunks;
     return (uint64_t) chunks * CHUNK_SIZE;
+#elif defined(_WIN32)
+    /* The process peak outlives the arena, so report 0 without one */
+    if (!data_memory_size)
+        return 0;
+
+    /* The K32 entry point lives in kernel32.dll, so psapi.dll is not needed */
+    PROCESS_MEMORY_COUNTERS pmc = {.cb = sizeof(pmc)};
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
+        return pmc.PeakWorkingSetSize;
+    return data_memory_size;
 #else
     return data_memory_size;
 #endif

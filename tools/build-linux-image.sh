@@ -266,6 +266,79 @@ function do_toolchain_url
     echo "BR2_TOOLCHAIN_EXTERNAL_URL=\"${BUILDROOT_TOOLCHAIN_URL}\"" >> ${SRC_DIR}/buildroot/.config
 }
 
+# Patch extracted x86-64 binaries under "prebuilt" (external toolchain) or
+# "host" (full output/host directory) on x86_64 hosts whose glibc version is
+# not 2.39 using a local glibc 2.39 runtime so prebuilt binaries run without
+# upgrading the host OS. Because the prebuilt cross compiler toolchain is built
+# on a GitHub x86_64 runner, patching only applies to x86_64 hosts and skips
+# other architectures.
+function do_patch_glibc
+{
+    local target_mode="${1:-prebuilt}"
+    local target_dir
+    local pkg_dir="${HOME}/glibc-2.39-pkg"
+    local root_dir="${HOME}/glibc-2.39"
+    local glibc_dir="${root_dir}/usr/lib/x86_64-linux-gnu"
+    local glibc_ld="${glibc_dir}/ld-linux-x86-64.so.2"
+    local deb_name="libc6_2.39-0ubuntu8_amd64.deb"
+    local deb_url="http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/${deb_name}"
+    local host_glibc_ver
+
+    case "${target_mode}" in
+        prebuilt)
+            target_dir="${SRC_DIR}/buildroot/output/host/opt/ext-toolchain"
+            ;;
+        host)
+            target_dir="${SRC_DIR}/buildroot/output/host"
+            ;;
+        *)
+            print_error "Unknown do_patch_glibc target mode: ${target_mode}"
+            return 1
+            ;;
+    esac
+
+    host_glibc_ver="$(ldd --version 2> /dev/null | awk 'NR==1 {print $NF}')"
+
+    # Skip unless on an x86_64 host with a glibc version other than 2.39
+    if [ "$(uname -m)" != "x86_64" ] || [ -z "${host_glibc_ver}" ] || [ "${host_glibc_ver}" = "2.39" ]; then
+        return 0
+    fi
+
+    # Fail early if patchelf is missing so unpatched binaries do not fail later
+    if ! command -v patchelf > /dev/null 2>&1; then
+        print_error "'patchelf' is not installed. Install it to patch the toolchain for glibc 2.39."
+        return 1
+    fi
+
+    # Ensure target directory exists before patching
+    if [ ! -d "${target_dir}" ]; then
+        print_error "Target directory not found at ${target_dir}"
+        return 1
+    fi
+
+    # Download and unpack glibc 2.39 into $HOME without touching system directories
+    if [ ! -x "${glibc_ld}" ]; then
+        mkdir -p "${pkg_dir}" "${root_dir}"
+        if [[ ! -f "${pkg_dir}/${deb_name}" ]]; then
+            print_success "Downloading glibc 2.39 package..."
+            download_with_progress \
+                "${deb_url}" \
+                "${pkg_dir}/${deb_name}" || {
+                print_error "Failed to download ${deb_name}"
+                return 1
+            }
+        fi
+        ASSERT dpkg-deb -x "${pkg_dir}/${deb_name}" "${root_dir}"
+    fi
+
+    # Point prebuilt x86-64 ELF binaries to the local glibc 2.39 runtime
+    find "${target_dir}" -type f -executable | while read -r bin; do
+        if file -b "$bin" | grep -q 'ELF 64-bit LSB .* x86-64'; then
+            patchelf --set-interpreter "${glibc_ld}" --set-rpath "${glibc_dir}:\$ORIGIN/../lib" "$bin" 2> /dev/null || true
+        fi
+    done
+}
+
 function do_buildroot
 {
     cp -f assets/system/configs/buildroot.config ${SRC_DIR}/buildroot/.config
@@ -278,7 +351,10 @@ function do_buildroot
     do_patch_buildroot
     pushd ${SRC_DIR}/buildroot
     ASSERT make olddefconfig
+    ASSERT make toolchain-external-custom-extract
+    ASSERT do_patch_glibc prebuilt
     ASSERT make ${PARALLEL}
+    ASSERT do_patch_glibc host
     popd
     ASSERT cp -f ${SRC_DIR}/buildroot/output/images/rootfs.cpio ${OUTPUT_DIR}
     ASSERT cp -f ${SRC_DIR}/buildroot/output/images/rootfs.cpio.gz ${OUTPUT_DIR}

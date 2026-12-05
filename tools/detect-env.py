@@ -237,7 +237,7 @@ def jit_capable_target():
     if ret == 0 and stdout:
         macros = {line.split()[1] for line in stdout.splitlines() if line}
         return bool(macros & {"__x86_64__", "_M_X64", "__aarch64__"})
-    return platform.machine() in ("x86_64", "AMD64", "aarch64", "arm64")
+    return platform.machine() in ("x86_64", "AMD64", "amd64", "aarch64", "arm64")
 
 
 def bool_exit(result):

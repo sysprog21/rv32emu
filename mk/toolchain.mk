@@ -13,7 +13,7 @@ SYSROOT ?=
 # Platform Detection
 
 UNAME_S := $(shell uname -s)
-UNAME_M := $(shell uname -m)
+UNAME_M := $(patsubst amd64,x86_64,$(shell uname -m))
 
 ifeq ($(UNAME_S),Darwin)
     PRINTF = printf

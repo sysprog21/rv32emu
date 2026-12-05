@@ -13,22 +13,12 @@ SYSROOT ?=
 # Platform Detection
 
 UNAME_S := $(shell uname -s)
-UNAME_M := $(shell uname -m)
+UNAME_M := $(patsubst amd64,x86_64,$(shell uname -m))
 
 ifeq ($(UNAME_S),Darwin)
     PRINTF = printf
 else
     PRINTF = env printf
-endif
-
-ifeq ($(UNAME_M),x86_64)
-    HOST_PLATFORM := x86
-else ifeq ($(UNAME_M),aarch64)
-    HOST_PLATFORM := aarch64
-else ifeq ($(UNAME_M),arm64)
-    HOST_PLATFORM := arm64
-else
-    HOST_PLATFORM := unknown
 endif
 
 # Compiler Detection

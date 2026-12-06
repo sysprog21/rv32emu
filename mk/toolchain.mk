@@ -21,16 +21,6 @@ else
     PRINTF = env printf
 endif
 
-ifeq ($(UNAME_M),x86_64)
-    HOST_PLATFORM := x86
-else ifeq ($(UNAME_M),aarch64)
-    HOST_PLATFORM := aarch64
-else ifeq ($(UNAME_M),arm64)
-    HOST_PLATFORM := arm64
-else
-    HOST_PLATFORM := unknown
-endif
-
 # Compiler Detection
 
 # WebAssembly build: override CC to emcc when BUILD_WASM is enabled via Kconfig
@@ -68,6 +58,11 @@ CC_IS_GCC   := $(if $(and $(findstring Free Software Foundation,$(CC_VERSION_OUT
 # Verify supported compiler
 ifeq ("$(CC_IS_CLANG)$(CC_IS_GCC)$(CC_IS_EMCC)", "")
 $(error Unsupported compiler. Only GCC, Clang, and Emscripten are supported.)
+endif
+
+CC_PREDEFINED := $(shell $(CC) -dM -E -x c /dev/null 2>/dev/null)
+ifeq ($(strip $(CC_PREDEFINED)),)
+$(error $(CC) failed to report its predefined macros (-dM -E))
 endif
 
 # Consistency check: warn if CONFIG_BUILD_WASM but CC is not emcc
@@ -113,10 +108,10 @@ ifeq ($(CROSS_COMPILE),)
 endif
 export CROSS_COMPILE
 
-# CET Protection Flags (reuses UNAME_M from platform detection)
+# CET Protection Flags
 
 CFLAGS_NO_CET :=
-ifeq ($(UNAME_M),$(filter $(UNAME_M),i386 x86_64))
+ifneq ($(filter __x86_64__ __i386__,$(CC_PREDEFINED)),)
     # Disable Intel's Control-flow Enforcement Technology for JIT
     CFLAGS_NO_CET := -fcf-protection=none
 endif

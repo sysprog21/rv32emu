@@ -1,18 +1,22 @@
 name: WebAssembly
 
 on:
-  pull_request_target:
+  # A merged PR lands as a push to master. Not pull_request_target: GitHub
+  # restricts it by default on public repos, and fork merges never started.
+  push:
     branches:
       - master
-    types:
-      - closed
   workflow_dispatch:
   repository_dispatch:   # listening to rv32emu-prebuilt events
     types: [deploy_user_wasm, deploy_system_wasm]
 
+# Every run pushes to the same demo repository, so runs go one at a time,
+# in order. The default queue keeps only one pending run and cancels it when
+# another arrives, dropping a deploy that no later push repeats.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false  # Don't cancel deployments
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -20,11 +24,11 @@ permissions:
 jobs:
   # Resolve both file sets once, so each deploy job carries a single condition
   # instead of repeating it on every step.
-  # Only the merge path needs a file diff. On workflow_dispatch and
+  # Only the push path needs a file diff. On workflow_dispatch and
   # repository_dispatch there is no base commit to diff against, and
   # changed-files errors out; those events deploy unconditionally anyway.
   detect-file-changes:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     outputs:
       system: ${{ steps.system.outputs.any_modified }}
@@ -104,7 +108,7 @@ jobs:
     # asked for explicitly.
     if: >
       !cancelled() && (
-        (github.event.pull_request.merged == true && needs.detect-file-changes.outputs.system == 'true') ||
+        needs.detect-file-changes.outputs.system == 'true' ||
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'repository_dispatch' && github.event.action == 'deploy_system_wasm')
       )
@@ -152,10 +156,10 @@ jobs:
             git config --local user.name "github-actions[bot]"
             git add system/
             if git diff --cached --quiet; then
-              echo "committed=false" >> $GITHUB_OUTPUT
+              echo "committed=false" >> "$GITHUB_OUTPUT"
             else
               git commit -m "Add changes to system emulation"
-              echo "committed=true" >> $GITHUB_OUTPUT
+              echo "committed=true" >> "$GITHUB_OUTPUT"
             fi
       - name: Push changes
         if: steps.commit.outputs.committed == 'true'
@@ -167,11 +171,11 @@ jobs:
 
   wasm-user-deploy:
     # Sequential with the system job: both push to the same demo repository.
-    # "skipped" is not a failure here, a merge may touch only one of the two.
+    # "skipped" is not a failure here, a push may touch only one of the two.
     needs: [detect-file-changes, wasm-system-deploy]
     if: >
       !cancelled() && needs.wasm-system-deploy.result != 'failure' && (
-        (github.event.pull_request.merged == true && needs.detect-file-changes.outputs.user == 'true') ||
+        needs.detect-file-changes.outputs.user == 'true' ||
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'repository_dispatch' && github.event.action == 'deploy_user_wasm')
       )
@@ -220,10 +224,10 @@ jobs:
             git config --local user.name "github-actions[bot]"
             git add --all
             if git diff --cached --quiet; then
-              echo "committed=false" >> $GITHUB_OUTPUT
+              echo "committed=false" >> "$GITHUB_OUTPUT"
             else
               git commit -m "Add changes to user emulation"
-              echo "committed=true" >> $GITHUB_OUTPUT
+              echo "committed=true" >> "$GITHUB_OUTPUT"
             fi
       - name: Push changes
         if: steps.commit.outputs.committed == 'true'

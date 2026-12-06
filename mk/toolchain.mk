@@ -60,6 +60,11 @@ ifeq ("$(CC_IS_CLANG)$(CC_IS_GCC)$(CC_IS_EMCC)", "")
 $(error Unsupported compiler. Only GCC, Clang, and Emscripten are supported.)
 endif
 
+CC_PREDEFINED := $(shell $(CC) -dM -E -x c /dev/null 2>/dev/null)
+ifeq ($(strip $(CC_PREDEFINED)),)
+$(error $(CC) failed to report its predefined macros (-dM -E))
+endif
+
 # Consistency check: warn if CONFIG_BUILD_WASM but CC is not emcc
 ifeq ($(CONFIG_BUILD_WASM),y)
     ifneq ($(CC_IS_EMCC),1)
@@ -103,10 +108,10 @@ ifeq ($(CROSS_COMPILE),)
 endif
 export CROSS_COMPILE
 
-# CET Protection Flags (reuses UNAME_M from platform detection)
+# CET Protection Flags
 
 CFLAGS_NO_CET :=
-ifeq ($(UNAME_M),$(filter $(UNAME_M),i386 x86_64))
+ifneq ($(filter __x86_64__ __i386__,$(CC_PREDEFINED)),)
     # Disable Intel's Control-flow Enforcement Technology for JIT
     CFLAGS_NO_CET := -fcf-protection=none
 endif

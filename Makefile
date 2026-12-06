@@ -275,8 +275,8 @@ ifeq ($(CONFIG_JIT),y)
     CFLAGS += -DRV32_FEATURE_T2C=$(T2C_ENABLED)
     # JIT requires x86_64 or ARM64; skip check for WASM builds (emcc cross-compiles)
     ifneq ($(CC_IS_EMCC),1)
-        ifneq ($(UNAME_M),$(filter $(UNAME_M),x86_64 aarch64 arm64))
-            $(error JIT only supports x86_64 and ARM64 platforms.)
+        ifeq ($(filter __x86_64__ __aarch64__,$(CC_PREDEFINED)),)
+            $(error JIT requires a compiler targeting x86_64 or ARM64.)
         endif
     endif
 $(OUT)/jit.o: src/jit.c src/rv32_jit.c $(CONFIG_HEADER) $(EFFECTIVE_CONFIG_STAMP)

@@ -268,7 +268,15 @@ function do_toolchain_url
 
 function do_buildroot
 {
-    cp -f assets/system/configs/buildroot.config ${SRC_DIR}/buildroot/.config
+    local patch_script br_config toolchain_dir
+
+    patch_script="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/patch_glibc.sh"
+    br_config="${SRC_DIR}/buildroot/.config"
+    toolchain_dir="${SRC_DIR}/buildroot/output/host/opt/ext-toolchain"
+
+    source "${patch_script}"
+
+    cp -f assets/system/configs/buildroot.config "${br_config}"
     do_toolchain_url
     cp -f assets/system/configs/busybox.config ${SRC_DIR}/buildroot/busybox.config
     # Otherwise, the error below raises:
@@ -278,6 +286,20 @@ function do_buildroot
     do_patch_buildroot
     pushd ${SRC_DIR}/buildroot
     ASSERT make olddefconfig
+
+    # Register patch_glibc.sh as BR2_ROOTFS_POST_IMAGE_SCRIPT only on non-2.39
+    # x86_64 hosts so repeated rebuilds under ${SRC_DIR}/buildroot (e.g.,
+    # /tmp/buildroot) re-apply the glibc 2.39 ELF interpreter and RPATH after
+    # Buildroot re-extracts or overwrites the external toolchain binaries.
+    if need_glibc_patch; then
+        printf 'BR2_ROOTFS_POST_IMAGE_SCRIPT="%s"\n' "${patch_script}" >> "${br_config}"
+        ASSERT make olddefconfig
+    fi
+
+    ASSERT make toolchain-external-custom-extract
+    if need_glibc_patch; then
+        ASSERT patch_glibc "${toolchain_dir}"
+    fi
     ASSERT make ${PARALLEL}
     popd
     ASSERT cp -f ${SRC_DIR}/buildroot/output/images/rootfs.cpio ${OUTPUT_DIR}

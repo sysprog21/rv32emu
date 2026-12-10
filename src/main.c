@@ -455,13 +455,16 @@ static bool dump_test_signature(const char UNUSED *prog_name)
 #define CYCLE_PER_STEP 100
 #endif
 #endif
-/* MEM_SIZE is defined by Makefile:
- * - SYSTEM mode (kernel): configurable, default 512 MiB
- * - User-mode: configurable via USER_MEM_SIZE, default 256 MiB
+/* MEM_SIZE (in bytes) comes from mk/system.mk; the make variables are in MiB:
+ * - SYSTEM mode, kernel boot: make MEM_SIZE=<MiB>, default 512 MiB
+ * - User mode, and SYSTEM mode with the ELF loader:
+ *   make USER_MEM_SIZE=<MiB>, default 4 GiB
+ * - Emscripten: fixed by mk/wasm.mk, 512 MiB (SYSTEM) or 256 MiB (user)
  * With demand paging, physical memory is allocated only when accessed.
+ * The definition below applies only to builds that bypass the Makefile.
  */
 #ifndef MEM_SIZE
-#define MEM_SIZE (256ULL * 1024 * 1024) /* 256 MiB default */
+#define MEM_SIZE (256ULL * 1024 * 1024) /* 256 MiB */
 #endif
 #define STACK_SIZE 0x1000       /* 4096 */
 #define ARGS_OFFSET_SIZE 0x1000 /* 4096 */

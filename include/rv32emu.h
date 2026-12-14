@@ -6,6 +6,7 @@
 #ifndef RV32EMU_H
 #define RV32EMU_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -23,7 +24,8 @@ extern "C" {
 /* Native user-mode ELF execution. ISA extensions are selected at build time.
  * Only one live instance is supported per process. Serialize all API calls;
  * calls are neither thread-safe nor reentrant. Do not mix with internal rv_*
- * APIs. Guest syscalls access host files and streams: this is not a sandbox.
+ * APIs. Guest syscalls access host files and streams unless host_syscalls is
+ * set. Either way, this is not a sandbox.
  */
 typedef struct rv32emu rv32emu_t;
 
@@ -33,7 +35,8 @@ typedef enum {
     RV32EMU_INVALID_ARGUMENT,
     RV32EMU_BUSY,
     RV32EMU_CREATE_FAILED,
-    RV32EMU_INVALID_STATE
+    RV32EMU_INVALID_STATE,
+    RV32EMU_SYSCALL
 } rv32emu_status_t;
 
 typedef struct {
@@ -43,13 +46,26 @@ typedef struct {
     uint64_t memory_size;
     int argc; /* 0 supplies the ELF path as argv[0]. */
     const char *const *argv;
+    /* Default false: the library services guest syscalls itself. When true,
+     * every ECALL makes rv32emu_step() return RV32EMU_SYSCALL instead,
+     * including exit, exit_group and rv32emu's private SDL calls. The PC is
+     * already past the ECALL. The number is in a7 (t0 for an RV32E build) and
+     * the arguments are in a0 onward. Put the result in a0 and step again to
+     * resume. A guest exit does not halt the instance: the host must do
+     * so, for example with rv32emu_halt_with_code().
+     */
+    bool host_syscalls;
 } rv32emu_options_t;
+/* Lets a host test for host_syscalls and rv32emu_halt_with_code(). */
+#define RV32EMU_HAS_HOST_SYSCALLS 1
 
 /* Initialize options before overriding fields; NULL options selects defaults.
  * Options and argument strings are borrowed only for the duration of create.
  * The current argument limit is 128 strings totaling 2048 bytes including NULs.
- * Recompile clients when updating the library; no stable binary ABI is
- * promised.
+ * Recompile clients with the matching header when updating the library; no
+ * stable binary ABI is promised. This function writes the whole struct as the
+ * library knows it, so it would write past the end of the smaller struct in a
+ * client built with an older header.
  */
 RV32EMU_API void rv32emu_options_init(rv32emu_options_t *options);
 
@@ -67,14 +83,21 @@ RV32EMU_API void rv32emu_destroy(rv32emu_t *emu); /* NULL is allowed. */
  * overshoot to finish a translated block; this is not exact single-stepping or
  * a wall-clock deadline.
  *
- * Returns OK when yielded or HALTED when stopped. A halted instance stays
+ * Returns OK when yielded, HALTED when stopped, or SYSCALL at an ECALL with
+ * host_syscalls set, even if the budget ran out there. A halted instance stays
  * halted. Host I/O may block during a slice.
  */
 RV32EMU_API rv32emu_status_t rv32emu_step(rv32emu_t *emu, uint32_t budget);
 RV32EMU_API rv32emu_status_t rv32emu_halt(rv32emu_t *emu);
+/* Halt with the given exit code, as a guest exit does. Returns INVALID_STATE
+ * if already halted, keeping the recorded code.
+ */
+RV32EMU_API rv32emu_status_t rv32emu_halt_with_code(rv32emu_t *emu,
+                                                    int exit_code);
 
-/* Returns INVALID_STATE until halted. Manual halt leaves the exit code at 0; an
- * internal fatal error halts with EXIT_FAILURE.
+/* Returns INVALID_STATE until halted. rv32emu_halt() on a running instance
+ * records exit code 0 and keeps any code already recorded; an internal fatal
+ * error halts with EXIT_FAILURE.
  */
 RV32EMU_API rv32emu_status_t rv32emu_exit_code(const rv32emu_t *emu,
                                                int *exit_code);
@@ -94,7 +117,11 @@ RV32EMU_API rv32emu_status_t rv32emu_set_pc(rv32emu_t *emu, uint32_t value);
 
 /* Copy bytes with bounds checking. No partial copies on error. A zero size
  * permits NULL data and addresses through the end of RAM. Writes are allowed
- * only before the first step, so translated code cannot become stale.
+ * before the first step and while stopped at RV32EMU_SYSCALL. The stop lasts
+ * until the next rv32emu_step() or a halt; rv32emu_set_pc() and
+ * rv32emu_set_reg() do not end it. A write at a syscall stop does not drop
+ * translated code: as after read(), a guest that executes the written bytes
+ * must issue FENCE.I first, which needs a build with Zifencei.
  */
 RV32EMU_API rv32emu_status_t rv32emu_read_memory(const rv32emu_t *emu,
                                                  uint32_t address,

@@ -4349,8 +4349,8 @@ void rv_step(void *arg)
         prev = NULL;
     }
 #endif
-    /* loop until hitting the cycle target or hart is halted */
-    while (rv->csr_cycle < cycles_target && !rv->halt) {
+    /* loop until hitting the cycle target, hart is halted or host is needed */
+    while (rv->csr_cycle < cycles_target && !rv->halt && !rv->syscall_pending) {
 #if RV32_HAS(ARCH_TEST) && RV32_HAS(JIT) && !RV32_HAS(SYSTEM)
         /* Native stores bypass the interpreter's tohost write hook. Observe
          * their result before dispatching the next block of a self-checking
@@ -4993,11 +4993,7 @@ void ecall_handler(riscv_t *rv)
     assert(rv);
 
 #if RV32_HAS(ELF_LOADER)
-    /* The emulator services the call in place of a trap, but it must still
-     * discard the reservation as a trap would.
-     */
-    RV_RESERVE_CLEAR(rv);
-    rv->PC += 4;
+    rv_ecall_prologue(rv);
     syscall_handler(rv);
 #elif RV32_HAS(SYSTEM)
     if (rv->priv_mode == RV_PRIV_U_MODE) {

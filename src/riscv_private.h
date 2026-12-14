@@ -412,7 +412,8 @@ void rv_retire_user_code(riscv_t *rv);
 #endif
 
 struct riscv_internal {
-    bool halt; /**< indicate whether the core is halted */
+    bool halt;            /**< indicate whether the core is halted */
+    bool syscall_pending; /**< stopped at an ECALL for the host */
 
 #ifdef __EMSCRIPTEN__
 /* Soft limit: yield at block boundaries */
@@ -977,3 +978,12 @@ FORCE_INLINE void ram_write_b(const riscv_t *rv, uint32_t addr, uint8_t val)
     rv->ram_base[addr] = val;
 }
 #endif /* !RV32_HAS(SYSTEM) */
+
+/* Enter an ECALL that the emulator or the host services in place of a trap. It
+ * must still discard the reservation as a trap would.
+ */
+static inline void rv_ecall_prologue(riscv_t *rv)
+{
+    RV_RESERVE_CLEAR(rv);
+    rv->PC += 4;
+}

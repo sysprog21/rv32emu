@@ -33,6 +33,13 @@ void rv32emu_options_init(rv32emu_options_t *options)
         *options = (rv32emu_options_t) {.memory_size = 64U << 20};
 }
 
+static void host_ecall_handler(riscv_t *rv)
+{
+    RV_RESERVE_CLEAR(rv);
+    rv->PC += 4;
+    rv->syscall_pending = true;
+}
+
 rv32emu_status_t rv32emu_create(const char *elf_path,
                                 const rv32emu_options_t *options,
                                 rv32emu_t **out)
@@ -90,6 +97,8 @@ rv32emu_status_t rv32emu_create(const char *elf_path,
         free(emu);
         return RV32EMU_CREATE_FAILED;
     }
+    if (options->host_syscalls)
+        emu->cpu->io.on_ecall = host_ecall_handler;
 #if RV32_HAS(JIT)
     emu->cpu->jit_bounded_step = true;
     /* Native deadlines require counting every block in a chain. */
@@ -133,15 +142,29 @@ rv32emu_status_t rv32emu_step(rv32emu_t *emu, uint32_t budget)
     if (rv_has_halted(emu->cpu))
         return RV32EMU_HALTED;
     emu->started = true;
+    emu->cpu->syscall_pending = false;
     emu->attr.cycle_per_step = (int) budget;
     rv_step(emu->cpu);
-    return rv_has_halted(emu->cpu) ? RV32EMU_HALTED : RV32EMU_OK;
+    if (rv_has_halted(emu->cpu))
+        return RV32EMU_HALTED;
+    return emu->cpu->syscall_pending ? RV32EMU_SYSCALL : RV32EMU_OK;
 }
 
 rv32emu_status_t rv32emu_halt(rv32emu_t *emu)
 {
     if (!emu)
         return RV32EMU_INVALID_ARGUMENT;
+    rv_halt(emu->cpu);
+    return RV32EMU_OK;
+}
+
+rv32emu_status_t rv32emu_halt_with_code(rv32emu_t *emu, int exit_code)
+{
+    if (!emu)
+        return RV32EMU_INVALID_ARGUMENT;
+    if (rv_has_halted(emu->cpu))
+        return RV32EMU_INVALID_STATE;
+    emu->attr.exit_code = exit_code;
     rv_halt(emu->cpu);
     return RV32EMU_OK;
 }
@@ -219,13 +242,19 @@ rv32emu_status_t rv32emu_write_memory(rv32emu_t *emu,
 {
     if (!valid_access(emu, address, data, size))
         return RV32EMU_INVALID_ARGUMENT;
-    if (emu->started)
+    const bool at_syscall =
+        emu->cpu->syscall_pending && !rv_has_halted(emu->cpu);
+    if (emu->started && !at_syscall)
         return RV32EMU_INVALID_STATE;
     if (size) {
         memcpy(emu->attr.mem->mem_base + address, data, size);
 #if RV32_HAS(JIT)
-        /* ELF analysis no longer describes potentially patched code. */
-        emu->cpu->jit_elide_align_checks = false;
+        /* ELF analysis no longer describes code patched before the first
+         * step. A write at a syscall stop stays data until the guest's
+         * FENCE.I, and rv_retire_user_code() resets the assumption there.
+         */
+        if (!at_syscall)
+            emu->cpu->jit_elide_align_checks = false;
 #endif
     }
     return RV32EMU_OK;
@@ -246,6 +275,8 @@ const char *rv32emu_status_string(rv32emu_status_t status)
         return "unable to allocate or load emulator";
     case RV32EMU_INVALID_STATE:
         return "operation unavailable in this state";
+    case RV32EMU_SYSCALL:
+        return "stopped at a guest syscall";
     default:
         return "unknown status";
     }

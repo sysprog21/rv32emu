@@ -4356,8 +4356,8 @@ void rv_step(void *arg)
         prev = NULL;
     }
 #endif
-    /* loop until hitting the cycle target or hart is halted */
-    while (rv->csr_cycle < cycles_target && !rv->halt) {
+    /* loop until hitting the cycle target, hart is halted or host is needed */
+    while (rv->csr_cycle < cycles_target && !rv->halt && !rv->syscall_pending) {
 #if RV32_HAS(ARCH_TEST) && RV32_HAS(JIT) && !RV32_HAS(SYSTEM)
         /* Native stores bypass the interpreter's tohost write hook. Observe
          * their result before dispatching the next block of a self-checking

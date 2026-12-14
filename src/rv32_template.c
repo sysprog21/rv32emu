@@ -360,10 +360,10 @@ RVOP(bgeu, { BRANCH_FUNC(uint32_t, <); })
     } while (0)
 #else
 #define MEM_CODE_BEFORE() ((void) 0)
-#define MEM_CODE_AFTER()                           \
-    do {                                           \
-        if (need_clear_block_map && !rv->trap_cnt) \
-            rv->block_interrupted = true;          \
+#define MEM_CODE_AFTER()                               \
+    do {                                               \
+        if (rv->need_clear_block_map && !rv->trap_cnt) \
+            rv->block_interrupted = true;              \
     } while (0)
 #endif
 #define MEM_READ_CYCLES(access)           \
@@ -821,7 +821,7 @@ RVOP(sfencevma, {
      * selective flush clears only when its page may hold a block.
      */
     if (!ir->rs1 || mmu_may_hold_code(rv, rv->X[ir->rs1]))
-        need_clear_block_map = true;
+        rv->need_clear_block_map = true;
     goto nextop;
 #else
     PC += 4;
@@ -886,7 +886,7 @@ RVOP(fencei, {
     /* The active handler still owns its IR. Let the dispatcher retire it
      * before fetching another block, after any synchronous trap unwinds.
      */
-    need_clear_block_map = true;
+    rv->need_clear_block_map = true;
 #endif
     rv->csr_cycle = cycle;
     rv->PC = PC;

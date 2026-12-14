@@ -600,7 +600,8 @@ struct riscv_internal {
     uint32_t lr_addr; /**< address reserved by the last LR.W */
 #endif
 #if !RV32_HAS(JIT)
-    block_map_t block_map; /**< basic block map (fallback on L1 miss) */
+    block_map_t block_map;     /**< basic block map (fallback on L1 miss) */
+    bool need_clear_block_map; /**< clear block_map before the next dispatch */
 #else
     struct cache *block_cache;
     struct list_head block_list; /**< list of all translated blocks */

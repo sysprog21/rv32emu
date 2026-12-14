@@ -49,10 +49,6 @@ extern struct target_ops gdbstub_ops;
 #define IF_rs2(i, r) (i->rs2 == rv_reg_##r)
 #define IF_imm(i, v) (i->imm == v)
 
-#if !RV32_HAS(JIT)
-static bool need_clear_block_map = false;
-#endif
-
 #if RV32_HAS(SYSTEM)
 static uint32_t reloc_enable_mmu_jalr_addr;
 static bool reloc_enable_mmu = false;
@@ -130,14 +126,14 @@ static void *aot_native_entry(riscv_t *rv, bool *fault)
  */
 static inline bool retire_pending_blocks(riscv_t *rv)
 {
-    if (likely(!need_clear_block_map)
+    if (likely(!rv->need_clear_block_map)
 #if RV32_HAS(SYSTEM)
         || rv->trap_cnt
 #endif
     )
         return false;
     block_map_clear(rv);
-    need_clear_block_map = false;
+    rv->need_clear_block_map = false;
     return true;
 }
 
@@ -729,7 +725,7 @@ static void csr_written(riscv_t *rv, uint32_t *c, uint32_t old UNUSED)
          */
         rv->block_interrupted = true;
 #else
-        need_clear_block_map = true;
+        rv->need_clear_block_map = true;
 #endif
     }
 #endif
@@ -1175,9 +1171,6 @@ static uint32_t probe_tick;
 
 void rv_reset_dispatcher_state(void)
 {
-#if !RV32_HAS(JIT)
-    need_clear_block_map = false;
-#endif
     is_branch_taken = false;
 #if RV32_HAS(SYSTEM)
     reloc_enable_mmu_jalr_addr = 0;
@@ -4421,7 +4414,7 @@ void rv_step(void *arg)
 
 #ifdef __EMSCRIPTEN__
 #if !RV32_HAS(JIT)
-        if (need_clear_block_map)
+        if (rv->need_clear_block_map)
             rv->next_insn = NULL;
 #endif
         // Resume from saved instruction after stack unwind

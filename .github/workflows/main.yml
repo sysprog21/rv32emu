@@ -566,6 +566,62 @@ jobs:
              make distclean && make ${{ matrix.defconfig }} && make ENABLE_ROOTFS_EXT4=0 INITRD_SIZE=32 ${{ matrix.make_flags }} $PARALLEL && make artifact $PARALLEL
              .ci/boot-linux-test.sh "initrd"
 
+  # Native Windows build with Clang targeting mingw-w64 and the UCRT. MSYS2
+  # provides only the POSIX shell and tools the Makefiles run; the executable
+  # itself must depend on nothing beyond Windows.
+  host-windows:
+    name: Windows clang
+    needs: [detect-code-related-file-changes]
+    if: needs.detect-code-related-file-changes.outputs.has_code_related_changes == 'true'
+    timeout-minutes: 30
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+    # tests/*.expect are compared byte for byte with the emulator output
+    - name: Keep LF line endings
+      shell: pwsh
+      run: git config --global core.autocrlf false
+
+    - uses: actions/checkout@v7
+      with:
+        submodules: 'true'
+
+    - name: Set up MSYS2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: CLANG64
+        update: true
+
+    - name: Install dependencies
+      run: .ci/msys2-install.sh
+
+    # JIT, SDL and system emulation are not ported to Windows yet
+    - name: make config
+      run: make interpreter_defconfig
+
+    # The embedding API (src/api.c) does not build on Windows yet. An explicit
+    # ENABLE_SYSTEM=0 keeps its tests (check-api) out of "make check".
+    #
+    # Each guest check commits the full 4 GiB arena upfront, so limit how many
+    # run at once to stay within the runner's commit limit.
+    - name: check
+      run: |
+            make CC=clang ENABLE_SDL=0 ENABLE_SYSTEM=0 -j$(nproc)
+            make CC=clang ENABLE_SDL=0 ENABLE_SYSTEM=0 check -j2
+
+    - name: Check DLL dependencies
+      run: |
+            deps=$(llvm-objdump -p build/rv32emu.exe | sed -n 's/.*DLL Name: //p')
+            echo "${deps}"
+            if echo "${deps}" | grep -viE '^(kernel32|api-ms-win-crt-[a-z]+-l1-1-0)\.dll$'; then
+              echo "ERROR: rv32emu.exe depends on a DLL that Windows does not ship"
+              exit 1
+            fi
+
   publish-linux-image:
     needs:
       - build-linux-image

@@ -170,6 +170,50 @@ static void test_access_errors(rv32emu_t *emu)
            0x5a); /* Failed write did not alter the valid prefix. */
 }
 
+#ifdef API_TEST_ZIFENCEI
+#define ADDI(rd, rs1, imm) \
+    ((uint32_t) (imm) << 20 | (rs1) << 15 | (rd) << 7 | 0x13)
+#define SW(rs2, rs1) ((uint32_t) (rs2) << 20 | (rs1) << 15 | 2 << 12 | 0x23)
+#define FENCE_I 0x0000100fU
+
+enum { GUEST_CODE = 0x1000 };
+
+static uint32_t get_reg(rv32emu_t *emu, unsigned reg)
+{
+    uint32_t value;
+    assert(rv32emu_get_reg(emu, reg, &value) == RV32EMU_OK);
+    return value;
+}
+
+static rv32emu_status_t write_word(rv32emu_t *emu,
+                                   uint32_t address,
+                                   uint32_t value)
+{
+    unsigned char bytes[4];
+    put32(bytes, value);
+    return rv32emu_write_memory(emu, address, bytes, sizeof(bytes));
+}
+
+/* The guest patches its first instruction; the host sends it back there. */
+static void test_set_pc_keeps_pending_fence_i(const char *path)
+{
+    const uint32_t code[] = {ADDI(11, 0, 5), SW(13, 12), FENCE_I};
+    rv32emu_options_t options;
+    rv32emu_options_init(&options);
+    options.memory_size = 16384;
+    rv32emu_t *emu = NULL;
+    assert(rv32emu_create(path, &options, &emu) == RV32EMU_OK);
+    for (unsigned i = 0; i < 3; i++)
+        assert(write_word(emu, GUEST_CODE + 4 * i, code[i]) == RV32EMU_OK);
+    assert(rv32emu_set_reg(emu, 12, GUEST_CODE) == RV32EMU_OK);
+    assert(rv32emu_set_reg(emu, 13, ADDI(11, 0, 9)) == RV32EMU_OK);
+    assert(rv32emu_step(emu, 1) == RV32EMU_OK && get_reg(emu, 11) == 5);
+    assert(rv32emu_set_pc(emu, GUEST_CODE) == RV32EMU_OK);
+    assert(rv32emu_step(emu, 1) == RV32EMU_OK && get_reg(emu, 11) == 9);
+    rv32emu_destroy(emu);
+}
+#endif
+
 #ifdef API_TEST_SDL
 #include <SDL.h>
 
@@ -353,6 +397,9 @@ int main(int argc, char **argv)
         assert(rv32emu_write_memory(emu, 0, "x", 1) == RV32EMU_INVALID_STATE);
         rv32emu_destroy(emu);
     }
+#ifdef API_TEST_ZIFENCEI
+    test_set_pc_keeps_pending_fence_i(path);
+#endif
     /* A hot native loop must yield repeatedly and accept state changes. */
     assert(rv32emu_create(path, &options, &emu) == RV32EMU_OK);
     unsigned char loop[4];

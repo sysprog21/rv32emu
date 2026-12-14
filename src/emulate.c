@@ -1175,9 +1175,9 @@ static uint32_t probe_tick;
 
 void rv_reset_dispatcher_state(void)
 {
-#if !RV32_HAS(JIT)
-    need_clear_block_map = false;
-#endif
+    /* need_clear_block_map is not dispatch state: a pending FENCE.I must
+     * survive a PC redirect, or the guest runs the code it just replaced.
+     */
     is_branch_taken = false;
 #if RV32_HAS(SYSTEM)
     reloc_enable_mmu_jalr_addr = 0;

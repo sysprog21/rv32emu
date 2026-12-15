@@ -62,30 +62,85 @@ level creation sets to errors only for the whole process.
 
 Read/write integer registers by architectural number and access the PC using
 the dedicated functions. Memory copies check the complete range before touching
-it. Memory writes are accepted only before the first execution slice; this
-prevents modifying code that has already been translated. Destroy and recreate
+it. Memory writes are accepted only before the first execution slice, which
+prevents modifying code that has already been translated, and while stopped at
+a guest syscall, as described at the end of this document. Destroy and recreate
 the instance to load another program. Step budgets are approximate instruction
 counts and can overshoot at block boundaries. Guest I/O may block; a slice is
 not a wall-clock deadline. Library instances enable native block deadlines
 and disable JIT region/loop inlining so native loops yield to the host; CLI
 instances retain their existing optimization policy. A manual halt is terminal
-for that instance and reads as exit code 0; an internal fatal error halts with
-`EXIT_FAILURE`.
+for that instance and reads as exit code 0, or as the code given to
+`rv32emu_halt_with_code()`; an internal fatal error halts with `EXIT_FAILURE`.
 
 The current backend has process-global memory and dispatcher state. Only one
 live instance is allowed; a second creation returns `RV32EMU_BUSY`. Serialize
 all calls, including creation and destruction, and do not call the internal
 `rv_*` API alongside the public API. The memory backend may install host signal
-handlers for demand paging and restores them on destruction. Guest syscalls
-can access host files and standard streams; this API does not provide isolation
-for untrusted programs. Guest-opened streams are closed when the VM is
-destroyed; host standard streams remain open.
+handlers for demand paging and restores them on destruction. Unless
+`host_syscalls` is set, guest syscalls can access host files and standard
+streams; this API does not provide isolation for untrusted programs.
+Guest-opened streams are closed when the VM is destroyed; host standard streams
+remain open.
 
 Native builds use hidden symbol visibility by default. `RV32EMU_API` marks the
-13 public entry points as visible, so embedding the static archive into a host
+14 public entry points as visible, so embedding the static archive into a host
 that exports symbols does not also export core or SoftFloat implementation
 symbols. T2C-enabled builds retain five host services required by the optional
 collector; the collector itself exports only its compile entry and three ABI
 metadata symbols. Static archives still contain global cross-object symbols
 needed by the linker; hidden visibility does not isolate their names from other
 statically linked libraries.
+
+## Servicing guest syscalls in the host
+
+By default the library services guest syscalls itself. With `host_syscalls` set
+in the creation options, every `ecall` makes `rv32emu_step()` return
+`RV32EMU_SYSCALL` instead, with the PC already past the instruction:
+
+```c
+while ((status = rv32emu_step(emu, 1000)) == RV32EMU_OK ||
+       status == RV32EMU_SYSCALL) {
+    if (status == RV32EMU_OK)
+        continue;
+    uint32_t nr, a0;
+    rv32emu_get_reg(emu, 17, &nr); /* a7; use 5 (t0) in an RV32E build */
+    rv32emu_get_reg(emu, 10, &a0); /* a0 */
+    if (nr == 93 || nr == 94)      /* exit, exit_group */
+        rv32emu_halt_with_code(emu, (int) a0);
+    else
+        rv32emu_set_reg(emu, 10, (uint32_t) -38); /* -ENOSYS */
+}
+```
+
+This host is deliberately minimal. It ends the guest on `exit` and answers every
+other call with `-ENOSYS`, which means "not supported", so a guest that prints
+shows nothing. A real host services the call at that point:
+
+1. Read the number from `a7` and the arguments from `a0` to `a5`.
+2. Copy in any data the call needs. A pointer argument is an address in guest
+   memory, not a host pointer, so use `rv32emu_read_memory()`. The guest chooses
+   the address and the length: check both, and limit the length before
+   allocating a buffer.
+3. Do the work: use a host file, serve data from memory, or refuse the call.
+4. Copy out any data with `rv32emu_write_memory()` and put the result in `a0`.
+   As on Linux, a failure is a negative error number.
+
+For `write(fd, buffer, count)`, the host reads `count` bytes at the address in
+`a1`, writes them wherever it maps the descriptor in `a0`, and sets `a0` to the
+number of bytes written. `read` goes the other way: the host copies its data to
+the address in `a1`. The next `rv32emu_step()` resumes the guest after the
+`ecall`, where it finds the result in `a0`.
+
+RV32E builds pass the syscall number in `t0` (register 5) rather than `a7`.
+Every `ecall` reaches the host, including rv32emu's private SDL calls such as
+`0xBEEF`. The host owns termination: `exit` and `exit_group` do not halt the
+guest by themselves.
+
+While stopped at a syscall, the host may access registers, the PC and guest
+memory. Memory written there is treated as data, as with the built-in `read`:
+translated code is not dropped, and the guest must execute `FENCE.I` before
+running code it received this way. That needs a build with Zifencei. The host
+itself cannot drop translated code yet, so it cannot install new code in a
+running guest as `execve` would. The option is fixed at creation because the JIT
+compiles the address of the `ecall` handler into translated code.

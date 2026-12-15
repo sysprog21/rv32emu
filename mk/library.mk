@@ -44,6 +44,12 @@ endif
 ifeq ($(CONFIG_RV32E),y)
 $(OUT)/api-test-api.o: API_TEST_CFLAGS += -DAPI_TEST_RV32E
 endif
+ifeq ($(CONFIG_EXT_A),y)
+$(OUT)/api-test-api.o: API_TEST_CFLAGS += -DAPI_TEST_EXT_A
+endif
+ifeq ($(CONFIG_Zifencei),y)
+$(OUT)/api-test-api.o: API_TEST_CFLAGS += -DAPI_TEST_ZIFENCEI
+endif
 
 # Link every client with the core compiler so LTO archives resolve.
 $(LIBRARY_CLIENTS:%=$(OUT)/%): $(OUT)/%: $(OUT)/%.o $(LIBRV32EMU)

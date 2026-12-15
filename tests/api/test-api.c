@@ -60,7 +60,7 @@ static void test_invalid_options(const char *path)
     rv32emu_options_init(NULL);
     rv32emu_options_init(&options);
     assert(options.memory_size == (64U << 20));
-    assert(!options.argc && !options.argv);
+    assert(!options.argc && !options.argv && !options.host_syscalls);
     const uint64_t bad_sizes[] = {0, 16383, 16385, UINT64_C(0x100000001)};
     for (unsigned i = 0; i < sizeof(bad_sizes) / sizeof(*bad_sizes); i++) {
         options.memory_size = bad_sizes[i];
@@ -84,7 +84,7 @@ static void test_invalid_options(const char *path)
     args[0] = oversized;
     assert(rv32emu_create(path, &options, &emu) == RV32EMU_INVALID_ARGUMENT);
     assert(rv32emu_create("", NULL, &emu) == RV32EMU_INVALID_ARGUMENT);
-    for (int status = RV32EMU_OK; status <= RV32EMU_INVALID_STATE; status++) {
+    for (int status = RV32EMU_OK; status <= RV32EMU_SYSCALL; status++) {
         const char *message = rv32emu_status_string((rv32emu_status_t) status);
         assert(message && *message && strcmp(message, "unknown status"));
     }
@@ -140,6 +140,7 @@ static void test_access_errors(rv32emu_t *emu)
     assert(rv32emu_get_pc(emu, NULL) == RV32EMU_INVALID_ARGUMENT);
     assert(rv32emu_set_pc(NULL, 0) == RV32EMU_INVALID_ARGUMENT);
     assert(rv32emu_halt(NULL) == RV32EMU_INVALID_ARGUMENT);
+    assert(rv32emu_halt_with_code(NULL, 1) == RV32EMU_INVALID_ARGUMENT);
     assert(rv32emu_exit_code(NULL, &code) == RV32EMU_INVALID_ARGUMENT);
     assert(rv32emu_exit_code(emu, NULL) == RV32EMU_INVALID_ARGUMENT);
     assert(rv32emu_step(emu, UINT32_MAX) == RV32EMU_INVALID_ARGUMENT);
@@ -168,6 +169,264 @@ static void test_access_errors(rv32emu_t *emu)
     assert(rv32emu_read_memory(emu, 16383, sentinel, 1) == RV32EMU_OK);
     assert(sentinel[0] ==
            0x5a); /* Failed write did not alter the valid prefix. */
+}
+
+#define ADDI(rd, rs1, imm) \
+    ((uint32_t) (imm) << 20 | (rs1) << 15 | (rd) << 7 | 0x13)
+#define LW(rd, rs1) ((uint32_t) (rs1) << 15 | 2 << 12 | (rd) << 7 | 0x03)
+#define LR_W(rd, rs1) (0x1000202fU | (uint32_t) (rs1) << 15 | (rd) << 7)
+#define SC_W(rd, rs1, rs2) \
+    (0x1800202fU | (uint32_t) (rs2) << 20 | (uint32_t) (rs1) << 15 | (rd) << 7)
+#define SW(rs2, rs1) ((uint32_t) (rs2) << 20 | (rs1) << 15 | 2 << 12 | 0x23)
+#define ECALL 0x00000073U
+#define FENCE_I 0x0000100fU
+#define JAL_RA_8 0x008000efU
+#define J_BACK_16 0xff1ff06fU
+#define RET 0x00008067U
+
+enum { SYS_WRITE = 64, SYS_EXIT = 93, SYS_SDL_DRAW_FRAME = 0xBEEF };
+enum { GUEST_CODE = 0x1000, GUEST_DATA = 0x2000 };
+enum { JIT_THRESHOLD = 4096, HOT_LOOP_STOPS = 4 * JIT_THRESHOLD };
+
+static uint32_t get_reg(rv32emu_t *emu, unsigned reg)
+{
+    uint32_t value;
+    assert(rv32emu_get_reg(emu, reg, &value) == RV32EMU_OK);
+    return value;
+}
+
+static uint32_t get_pc(rv32emu_t *emu)
+{
+    uint32_t value;
+    assert(rv32emu_get_pc(emu, &value) == RV32EMU_OK);
+    return value;
+}
+
+static rv32emu_status_t write_word(rv32emu_t *emu,
+                                   uint32_t address,
+                                   uint32_t value)
+{
+    unsigned char bytes[4];
+    put32(bytes, value);
+    return rv32emu_write_memory(emu, address, bytes, sizeof(bytes));
+}
+
+#ifdef API_TEST_ZIFENCEI
+/* The guest patches its first instruction; the host sends it back there. */
+static void test_set_pc_keeps_pending_fence_i(const char *path)
+{
+    const uint32_t code[] = {ADDI(11, 0, 5), SW(13, 12), FENCE_I};
+    rv32emu_options_t options;
+    rv32emu_options_init(&options);
+    options.memory_size = 16384;
+    rv32emu_t *emu = NULL;
+    assert(rv32emu_create(path, &options, &emu) == RV32EMU_OK);
+    for (unsigned i = 0; i < 3; i++)
+        assert(write_word(emu, GUEST_CODE + 4 * i, code[i]) == RV32EMU_OK);
+    assert(rv32emu_set_reg(emu, 12, GUEST_CODE) == RV32EMU_OK);
+    assert(rv32emu_set_reg(emu, 13, ADDI(11, 0, 9)) == RV32EMU_OK);
+    assert(rv32emu_step(emu, 1) == RV32EMU_OK && get_reg(emu, 11) == 5);
+    assert(rv32emu_set_pc(emu, GUEST_CODE) == RV32EMU_OK);
+    assert(rv32emu_step(emu, 1) == RV32EMU_OK && get_reg(emu, 11) == 9);
+    rv32emu_destroy(emu);
+}
+#endif
+
+static rv32emu_t *create_host_guest(const char *path,
+                                    const uint32_t *code,
+                                    unsigned count)
+{
+    rv32emu_options_t options;
+    rv32emu_options_init(&options);
+    options.memory_size = 16384;
+    options.host_syscalls = true;
+    rv32emu_t *emu = NULL;
+    assert(rv32emu_create(path, &options, &emu) == RV32EMU_OK);
+    for (unsigned i = 0; i < count; i++)
+        assert(write_word(emu, GUEST_CODE + 4 * i, code[i]) == RV32EMU_OK);
+    return emu;
+}
+
+static void run_to_syscall(rv32emu_t *emu, uint32_t budget)
+{
+    rv32emu_status_t status;
+    unsigned slices = 0;
+    while ((status = rv32emu_step(emu, budget)) == RV32EMU_OK)
+        assert(++slices < 8);
+    assert(status == RV32EMU_SYSCALL);
+}
+
+enum { LOOP_LENGTH = 5, LOOP_STOP_PC = GUEST_CODE + 16 };
+
+/* Each pass adds 1 to a0, loads the word at a2 into a1, and calls write(). */
+static const uint32_t plain_ecall_loop[LOOP_LENGTH] = {
+    ADDI(SYSCALL_REG, 0, SYS_WRITE),
+    ADDI(10, 10, 1),
+    LW(11, 12),
+    ECALL,
+    J_BACK_16,
+};
+/* LI next to ECALL is the pair fuse6 targets. optimize_constant() currently
+ * rewrites the LI first, so this runs unfused until that order changes.
+ */
+static const uint32_t li_ecall_loop[LOOP_LENGTH] = {
+    ADDI(10, 10, 1), LW(11, 12), ADDI(SYSCALL_REG, 0, SYS_WRITE),
+    ECALL,           J_BACK_16,
+};
+
+static rv32emu_t *create_loop_guest(const char *path, const uint32_t *loop)
+{
+    rv32emu_t *emu = create_host_guest(path, loop, LOOP_LENGTH);
+    assert(rv32emu_set_reg(emu, 10, 0) == RV32EMU_OK);
+    assert(rv32emu_set_reg(emu, 12, GUEST_DATA) == RV32EMU_OK);
+    return emu;
+}
+
+static void test_budget_of_one_reports_ecall(const char *path)
+{
+    const uint32_t code[] = {ECALL};
+    rv32emu_t *emu = create_host_guest(path, code, 1);
+    assert(rv32emu_step(emu, 1) == RV32EMU_SYSCALL);
+    rv32emu_destroy(emu);
+}
+
+static void test_registers_and_pc_at_stop(const char *path)
+{
+    rv32emu_t *emu = create_loop_guest(path, plain_ecall_loop);
+    int code = -1;
+    run_to_syscall(emu, 1000);
+    assert(get_pc(emu) == LOOP_STOP_PC);
+    assert(get_reg(emu, SYSCALL_REG) == SYS_WRITE);
+    assert(get_reg(emu, 10) == 1 && get_reg(emu, 12) == GUEST_DATA);
+    assert(rv32emu_exit_code(emu, &code) == RV32EMU_INVALID_STATE);
+    rv32emu_destroy(emu);
+}
+
+static void test_repeated_stops_return_host_result(const char *path)
+{
+    rv32emu_t *emu = create_loop_guest(path, plain_ecall_loop);
+    run_to_syscall(emu, 1000);
+    for (uint32_t result = 10; result < 50; result += 10) {
+        assert(rv32emu_set_reg(emu, 10, result) == RV32EMU_OK);
+        run_to_syscall(emu, 1000);
+        assert(get_reg(emu, 10) == result + 1);
+    }
+    rv32emu_destroy(emu);
+}
+
+static void test_write_allowed_at_stop_only(const char *path)
+{
+    rv32emu_t *emu = create_loop_guest(path, plain_ecall_loop);
+    run_to_syscall(emu, 1000);
+    assert(write_word(emu, GUEST_DATA, 42) == RV32EMU_OK);
+    assert(rv32emu_step(emu, 1) == RV32EMU_OK);
+    assert(write_word(emu, GUEST_DATA, 43) == RV32EMU_INVALID_STATE);
+    run_to_syscall(emu, 1000);
+    assert(get_reg(emu, 11) == 42);
+    rv32emu_destroy(emu);
+}
+
+static void test_halt_at_stop(const char *path)
+{
+    rv32emu_t *emu = create_loop_guest(path, plain_ecall_loop);
+    int code = -1;
+    run_to_syscall(emu, 1000);
+    assert(rv32emu_halt(emu) == RV32EMU_OK);
+    assert(rv32emu_step(emu, 1) == RV32EMU_HALTED);
+    assert(write_word(emu, GUEST_DATA, 1) == RV32EMU_INVALID_STATE);
+    assert(rv32emu_exit_code(emu, &code) == RV32EMU_OK && code == 0);
+    rv32emu_destroy(emu);
+}
+
+static void test_hot_loop_stops_every_time(const char *path,
+                                           const uint32_t *loop)
+{
+    rv32emu_t *emu = create_loop_guest(path, loop);
+    run_to_syscall(emu, 1000);
+    for (uint32_t i = 0; i < HOT_LOOP_STOPS; i++) {
+        assert(get_pc(emu) == LOOP_STOP_PC);
+        assert(get_reg(emu, SYSCALL_REG) == SYS_WRITE);
+        assert(get_reg(emu, 10) == i + 1);
+        assert(write_word(emu, GUEST_DATA, i) == RV32EMU_OK);
+        run_to_syscall(emu, (i & 1) ? 1 : 1000);
+        assert(get_reg(emu, 11) == i);
+    }
+    rv32emu_destroy(emu);
+}
+
+static void test_exit_and_sdl_calls_reach_host(const char *path)
+{
+    rv32emu_t *emu = create_host_guest(path, NULL, 0);
+    int code = -1;
+    run_to_syscall(emu, 100);
+    assert(get_reg(emu, SYSCALL_REG) == SYS_EXIT && get_reg(emu, 10) == 7);
+    const uint32_t after_ecall = get_pc(emu);
+
+    assert(rv32emu_set_reg(emu, SYSCALL_REG, SYS_SDL_DRAW_FRAME) == RV32EMU_OK);
+    assert(rv32emu_set_pc(emu, after_ecall - 4) == RV32EMU_OK);
+    assert(write_word(emu, GUEST_DATA, 1) == RV32EMU_OK);
+    assert(rv32emu_step(emu, 1) == RV32EMU_SYSCALL);
+    assert(get_reg(emu, SYSCALL_REG) == SYS_SDL_DRAW_FRAME);
+    assert(get_pc(emu) == after_ecall);
+
+    assert(rv32emu_halt_with_code(emu, 42) == RV32EMU_OK);
+    assert(rv32emu_step(emu, 1) == RV32EMU_HALTED);
+    assert(write_word(emu, GUEST_DATA, 1) == RV32EMU_INVALID_STATE);
+    assert(rv32emu_halt_with_code(emu, 1) == RV32EMU_INVALID_STATE);
+    assert(rv32emu_exit_code(emu, &code) == RV32EMU_OK && code == 42);
+    rv32emu_destroy(emu);
+}
+
+#ifdef API_TEST_EXT_A
+static void test_syscall_clears_reservation(const char *path)
+{
+    const uint32_t code[] = {LR_W(11, 12), ECALL, SC_W(13, 12, 11), ECALL};
+    rv32emu_t *emu = create_host_guest(path, code, 4);
+    assert(rv32emu_set_reg(emu, 12, GUEST_DATA) == RV32EMU_OK);
+    run_to_syscall(emu, 100);
+    assert(write_word(emu, GUEST_DATA, 7) == RV32EMU_OK);
+    run_to_syscall(emu, 100);
+    assert(get_pc(emu) == GUEST_CODE + 16 && get_reg(emu, 13) == 1);
+    assert(read_word(emu, GUEST_DATA) == 7);
+    rv32emu_destroy(emu);
+}
+#endif
+
+#ifdef API_TEST_ZIFENCEI
+static void test_fence_i_runs_code_written_at_syscall(const char *path)
+{
+    const uint32_t code[] = {FENCE_I, JAL_RA_8, ECALL, ADDI(11, 0, 5), RET};
+    rv32emu_t *emu = create_host_guest(path, code, 5);
+    for (uint32_t i = 0; i < HOT_LOOP_STOPS; i++) {
+        run_to_syscall(emu, 100);
+        assert(get_reg(emu, 11) == 5);
+        assert(rv32emu_set_pc(emu, GUEST_CODE + 4) == RV32EMU_OK);
+    }
+    run_to_syscall(emu, 100);
+    assert(write_word(emu, GUEST_CODE + 12, ADDI(11, 0, 9)) == RV32EMU_OK);
+    assert(rv32emu_set_pc(emu, GUEST_CODE) == RV32EMU_OK);
+    run_to_syscall(emu, 100);
+    assert(get_reg(emu, 11) == 9);
+    rv32emu_destroy(emu);
+}
+#endif
+
+static void test_host_syscalls(const char *path)
+{
+    test_budget_of_one_reports_ecall(path);
+    test_registers_and_pc_at_stop(path);
+    test_repeated_stops_return_host_result(path);
+    test_write_allowed_at_stop_only(path);
+    test_halt_at_stop(path);
+    test_hot_loop_stops_every_time(path, plain_ecall_loop);
+    test_hot_loop_stops_every_time(path, li_ecall_loop);
+    test_exit_and_sdl_calls_reach_host(path);
+#ifdef API_TEST_EXT_A
+    test_syscall_clears_reservation(path);
+#endif
+#ifdef API_TEST_ZIFENCEI
+    test_fence_i_runs_code_written_at_syscall(path);
+#endif
 }
 
 #ifdef API_TEST_SDL
@@ -353,6 +612,10 @@ int main(int argc, char **argv)
         assert(rv32emu_write_memory(emu, 0, "x", 1) == RV32EMU_INVALID_STATE);
         rv32emu_destroy(emu);
     }
+#ifdef API_TEST_ZIFENCEI
+    test_set_pc_keeps_pending_fence_i(path);
+#endif
+    test_host_syscalls(path);
     /* A hot native loop must yield repeatedly and accept state changes. */
     assert(rv32emu_create(path, &options, &emu) == RV32EMU_OK);
     unsigned char loop[4];

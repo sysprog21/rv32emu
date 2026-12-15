@@ -1175,9 +1175,9 @@ static uint32_t probe_tick;
 
 void rv_reset_dispatcher_state(void)
 {
-#if !RV32_HAS(JIT)
-    need_clear_block_map = false;
-#endif
+    /* need_clear_block_map is not dispatch state: a pending FENCE.I must
+     * survive a PC redirect, or the guest runs the code it just replaced.
+     */
     is_branch_taken = false;
 #if RV32_HAS(SYSTEM)
     reloc_enable_mmu_jalr_addr = 0;
@@ -4356,8 +4356,8 @@ void rv_step(void *arg)
         prev = NULL;
     }
 #endif
-    /* loop until hitting the cycle target or hart is halted */
-    while (rv->csr_cycle < cycles_target && !rv->halt) {
+    /* loop until hitting the cycle target, hart is halted or host is needed */
+    while (rv->csr_cycle < cycles_target && !rv->halt && !rv->syscall_pending) {
 #if RV32_HAS(ARCH_TEST) && RV32_HAS(JIT) && !RV32_HAS(SYSTEM)
         /* Native stores bypass the interpreter's tohost write hook. Observe
          * their result before dispatching the next block of a self-checking

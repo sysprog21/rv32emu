@@ -412,7 +412,8 @@ void rv_retire_user_code(riscv_t *rv);
 #endif
 
 struct riscv_internal {
-    bool halt; /**< indicate whether the core is halted */
+    bool halt;            /**< indicate whether the core is halted */
+    bool syscall_pending; /**< stopped at an ECALL for the host */
 
 #ifdef __EMSCRIPTEN__
 /* Soft limit: yield at block boundaries */

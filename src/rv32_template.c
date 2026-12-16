@@ -1196,7 +1196,7 @@ RVOP(fsw, {
 
 /* FMADD.S */
 RVOP(fmadds, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd,
             f32_mulAdd(F32_SRC(rv, ir->rs1), F32_SRC(rv, ir->rs2),
                        F32_SRC(rv, ir->rs3)));
@@ -1205,7 +1205,7 @@ RVOP(fmadds, {
 
 /* FMSUB.S */
 RVOP(fmsubs, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     riscv_float_t tmp = F32_SRC(rv, ir->rs3);
     tmp.v ^= FMASK_SIGN;
     F32_SET(rv, ir->rd,
@@ -1215,7 +1215,7 @@ RVOP(fmsubs, {
 
 /* FNMSUB.S */
 RVOP(fnmsubs, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     riscv_float_t tmp = F32_SRC(rv, ir->rs1);
     tmp.v ^= FMASK_SIGN;
     F32_SET(rv, ir->rd,
@@ -1225,7 +1225,7 @@ RVOP(fnmsubs, {
 
 /* FNMADD.S */
 RVOP(fnmadds, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     riscv_float_t tmp1 = F32_SRC(rv, ir->rs1);
     riscv_float_t tmp2 = F32_SRC(rv, ir->rs3);
     tmp1.v ^= FMASK_SIGN;
@@ -1236,35 +1236,35 @@ RVOP(fnmadds, {
 
 /* FADD.S */
 RVOP(fadds, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd, f32_add(F32_SRC(rv, ir->rs1), F32_SRC(rv, ir->rs2)));
     set_fflag(rv);
 })
 
 /* FSUB.S */
 RVOP(fsubs, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd, f32_sub(F32_SRC(rv, ir->rs1), F32_SRC(rv, ir->rs2)));
     set_fflag(rv);
 })
 
 /* FMUL.S */
 RVOP(fmuls, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd, f32_mul(F32_SRC(rv, ir->rs1), F32_SRC(rv, ir->rs2)));
     set_fflag(rv);
 })
 
 /* FDIV.S */
 RVOP(fdivs, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd, f32_div(F32_SRC(rv, ir->rs1), F32_SRC(rv, ir->rs2)));
     set_fflag(rv);
 })
 
 /* FSQRT.S */
 RVOP(fsqrts, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd, f32_sqrt(F32_SRC(rv, ir->rs1)));
     set_fflag(rv);
 })
@@ -1347,7 +1347,7 @@ RVOP(fmaxs, {
 
 /* FCVT.W.S */
 RVOP(fcvtws, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     uint32_t ret =
         f32_to_i32(F32_SRC(rv, ir->rs1), softfloat_roundingMode, true);
     if (ir->rd)
@@ -1357,7 +1357,7 @@ RVOP(fcvtws, {
 
 /* FCVT.WU.S */
 RVOP(fcvtwus, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     uint32_t ret =
         f32_to_ui32(F32_SRC(rv, ir->rs1), softfloat_roundingMode, true);
     if (ir->rd)
@@ -1407,14 +1407,14 @@ RVOP(fclasss, {
 
 /* FCVT.S.W */
 RVOP(fcvtsw, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd, i32_to_f32(rv->X[ir->rs1]));
     set_fflag(rv);
 })
 
 /* FCVT.S.WU */
 RVOP(fcvtswu, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd, ui32_to_f32(rv->X[ir->rs1]));
     set_fflag(rv);
 })
@@ -1450,7 +1450,7 @@ RVOP(fsd, {
 /* The arithmetic forms mirror the single-precision ones on 64-bit values. */
 #define D_ARITH(name, expr)                                 \
     RVOP(name, {                                            \
-        set_rounding_mode(rv, ir->rm);                      \
+        RV_SET_ROUNDING_MODE(ir->rm);                      \
         const softfloat_float64_t a = f64_reg(rv, ir->rs1); \
         const softfloat_float64_t b = f64_reg(rv, ir->rs2); \
         (void) a;                                           \
@@ -1468,7 +1468,7 @@ D_ARITH(fdivd, f64_div(a, b))
 /* The fused forms take a third register. */
 #define D_FUSED(name, neg_product, neg_addend)              \
     RVOP(name, {                                            \
-        set_rounding_mode(rv, ir->rm);                      \
+        RV_SET_ROUNDING_MODE(ir->rm);                      \
         softfloat_float64_t a = f64_reg(rv, ir->rs1);       \
         const softfloat_float64_t b = f64_reg(rv, ir->rs2); \
         softfloat_float64_t c = f64_reg(rv, ir->rs3);       \
@@ -1488,7 +1488,7 @@ D_FUSED(fnmaddd, true, true)
 
 /* FSQRT.D */
 RVOP(fsqrtd, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     f64_set(rv, ir->rd, f64_sqrt(f64_reg(rv, ir->rs1)));
     set_fflag(rv);
 })
@@ -1534,14 +1534,14 @@ D_MINMAX(fmaxd, f64_lt_quiet(b, a) || (f64_eq(a, b) && (b.v & FMASK64_SIGN)))
 
 /* FCVT.S.D */
 RVOP(fcvtsd, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     F32_SET(rv, ir->rd, f64_to_f32(f64_reg(rv, ir->rs1)));
     set_fflag(rv);
 })
 
 /* FCVT.D.S */
 RVOP(fcvtds, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     f64_set(rv, ir->rd, f32_to_f64(F32_SRC(rv, ir->rs1)));
     set_fflag(rv);
 })
@@ -1576,7 +1576,7 @@ RVOP(fclassd, {
 
 /* FCVT.W.D and FCVT.WU.D */
 RVOP(fcvtwd, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     uint32_t ret =
         f64_to_i32(f64_reg(rv, ir->rs1), softfloat_roundingMode, true);
     if (ir->rd)
@@ -1585,7 +1585,7 @@ RVOP(fcvtwd, {
 })
 
 RVOP(fcvtwud, {
-    set_rounding_mode(rv, ir->rm);
+    RV_SET_ROUNDING_MODE(ir->rm);
     uint32_t ret =
         f64_to_ui32(f64_reg(rv, ir->rs1), softfloat_roundingMode, true);
     if (ir->rd)

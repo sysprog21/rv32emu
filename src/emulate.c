@@ -473,6 +473,20 @@ static inline void check_tohost_write(riscv_t *rv,
         }                                                          \
     } while (0)
 
+/* A reserved rounding mode (rm 5-7) makes a floating-point instruction
+ * illegal. Trap before touching any state so the instruction is precise.
+ */
+#define RV_SET_ROUNDING_MODE(rm)                               \
+    do {                                                       \
+        if (unlikely(!set_rounding_mode(rv, (rm)))) {          \
+            rv->compressed = false;                            \
+            rv->csr_cycle = cycle;                             \
+            rv->PC = PC;                                       \
+            SET_CAUSE_AND_TVAL_THEN_TRAP(rv, ILLEGAL_INSN, 0); \
+            return false;                                      \
+        }                                                      \
+    } while (0)
+
 /* FIXME: use more precise methods for updating time, e.g., RTC */
 #if RV32_HAS(Zicsr)
 static inline void update_time(riscv_t *rv)

@@ -3705,11 +3705,17 @@ static inline void rvv_apply_vsetvl(riscv_t *rv,
 
 #if RV32_HAS(EXT_F)
 /* Shared by the single-precision handlers below and the SEW=64 operations. */
-static inline void rvv_fp_begin_round(riscv_t *rv)
+static inline bool rvv_fp_begin_round(riscv_t *rv)
 {
     softfloat_exceptionFlags = 0;
-    set_rounding_mode(rv, 0x7);
+    return set_rounding_mode(rv, 0x7);
 }
+
+#define RVV_FP_BEGIN_ROUND(rv)                    \
+    do {                                          \
+        if (unlikely(!rvv_fp_begin_round(rv)))    \
+            return rvv_trap_illegal_state(rv, 0); \
+    } while (0)
 
 static inline void rvv_fp_begin_flags(void)
 {
@@ -8137,7 +8143,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))   \
             return rvv_trap_illegal_state(rv, 0);             \
         if (needs_round)                                      \
-            rvv_fp_begin_round(rv);                           \
+            RVV_FP_BEGIN_ROUND(rv);                           \
         else                                                  \
             rvv_fp_begin_flags();                             \
         rvv_exec_fp32_vv(rv, ir, ir->vd, opfn);               \
@@ -8153,7 +8159,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))  \
             return rvv_trap_illegal_state(rv, 0);            \
         if (needs_round)                                     \
-            rvv_fp_begin_round(rv);                          \
+            RVV_FP_BEGIN_ROUND(rv);                          \
         else                                                 \
             rvv_fp_begin_flags();                            \
         rvv_exec_fp32_vf(rv, ir, ir->vd, opfn);              \
@@ -8168,7 +8174,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))          \
             return rvv_trap_illegal_state(rv, 0);                    \
         if (needs_round)                                             \
-            rvv_fp_begin_round(rv);                                  \
+            RVV_FP_BEGIN_ROUND(rv);                                  \
         else                                                         \
             rvv_fp_begin_flags();                                    \
         rvv_exec_fp32_reduction(rv, ir, ir->vd, opfn);               \
@@ -8209,7 +8215,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs1) || \
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))   \
             return rvv_trap_illegal_state(rv, 0);             \
-        rvv_fp_begin_round(rv);                               \
+        RVV_FP_BEGIN_ROUND(rv);                               \
         rvv_exec_fp32_mac_vv(rv, ir, ir->vd, opfn);           \
         set_fflag(rv);                                        \
     })
@@ -8222,7 +8228,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             !rvv_validate_data_reg(rv->csr_vtype, ir->vd) || \
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))  \
             return rvv_trap_illegal_state(rv, 0);            \
-        rvv_fp_begin_round(rv);                              \
+        RVV_FP_BEGIN_ROUND(rv);                              \
         rvv_exec_fp32_mac_vf(rv, ir, ir->vd, opfn);          \
         set_fflag(rv);                                       \
     })
@@ -8243,7 +8249,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             rvv_widen_overlap_illegal(ir->vd, wide_span, ir->vs2, narrow_span, \
                                       rvv_sew_emul_at_least_1(rv)))            \
             return rvv_trap_illegal_state(rv, 0);                              \
-        rvv_fp_begin_round(rv);                                                \
+        RVV_FP_BEGIN_ROUND(rv);                                                \
         rvv_exec_fp64_widen_vv(rv, ir, ir->vd, opfn);                          \
         set_fflag(rv);                                                         \
     })
@@ -8261,7 +8267,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             rvv_widen_overlap_illegal(ir->vd, wide_span, ir->vs2, narrow_span, \
                                       rvv_sew_emul_at_least_1(rv)))            \
             return rvv_trap_illegal_state(rv, 0);                              \
-        rvv_fp_begin_round(rv);                                                \
+        RVV_FP_BEGIN_ROUND(rv);                                                \
         rvv_exec_fp64_widen_vf(rv, ir, ir->vd, opfn);                          \
         set_fflag(rv);                                                         \
     })
@@ -8273,7 +8279,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
         if ((rvv_sew_bits(rv->csr_vtype) != 32) || rv->csr_vstart || \
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))          \
             return rvv_trap_illegal_state(rv, 0);                    \
-        rvv_fp_begin_round(rv);                                      \
+        RVV_FP_BEGIN_ROUND(rv);                                      \
         rvv_exec_fp64_reduction(rv, ir, ir->vd, opfn);               \
         set_fflag(rv);                                               \
     })
@@ -8292,7 +8298,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             rvv_widen_overlap_illegal(ir->vd, wide_span, ir->vs1, narrow_span, \
                                       rvv_sew_emul_at_least_1(rv)))            \
             return rvv_trap_illegal_state(rv, 0);                              \
-        rvv_fp_begin_round(rv);                                                \
+        RVV_FP_BEGIN_ROUND(rv);                                                \
         rvv_exec_fp64_mixed_vv(rv, ir, ir->vd, opfn);                          \
         set_fflag(rv);                                                         \
     })
@@ -8305,7 +8311,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             !rvv_validate_wide_reg(rv, ir->vd) ||     \
             !rvv_validate_wide_reg(rv, ir->vs2))      \
             return rvv_trap_illegal_state(rv, 0);     \
-        rvv_fp_begin_round(rv);                       \
+        RVV_FP_BEGIN_ROUND(rv);                       \
         rvv_exec_fp64_mixed_vf(rv, ir, ir->vd, opfn); \
         set_fflag(rv);                                \
     })
@@ -8326,7 +8332,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             rvv_widen_overlap_illegal(ir->vd, wide_span, ir->vs2, narrow_span, \
                                       rvv_sew_emul_at_least_1(rv)))            \
             return rvv_trap_illegal_state(rv, 0);                              \
-        rvv_fp_begin_round(rv);                                                \
+        RVV_FP_BEGIN_ROUND(rv);                                                \
         rvv_exec_fp64_mac_vv(rv, ir, ir->vd, opfn);                            \
         set_fflag(rv);                                                         \
     })
@@ -8344,7 +8350,7 @@ static inline void rvv_exec_vfmv_v_f(riscv_t *rv,
             rvv_widen_overlap_illegal(ir->vd, wide_span, ir->vs2, narrow_span, \
                                       rvv_sew_emul_at_least_1(rv)))            \
             return rvv_trap_illegal_state(rv, 0);                              \
-        rvv_fp_begin_round(rv);                                                \
+        RVV_FP_BEGIN_ROUND(rv);                                                \
         rvv_exec_fp64_mac_vf(rv, ir, ir->vd, opfn);                            \
         set_fflag(rv);                                                         \
     })
@@ -8374,7 +8380,7 @@ RVOP(vfmv_s_f, {
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))  \
             return rvv_trap_illegal_state(rv, 0);            \
         if (dynamic_round)                                   \
-            rvv_fp_begin_round(rv);                          \
+            RVV_FP_BEGIN_ROUND(rv);                          \
         else                                                 \
             rvv_fp_begin_flags();                            \
         rvv_exec_fp32_unary(rv, ir, ir->vd, opfn);           \
@@ -8402,7 +8408,7 @@ RVV_FP32_CVT_OP(vfcvt_rtz_x_f_v, rvv_fp_cvt_rtz_x_f32, false);
                                       rvv_sew_emul_at_least_1(rv)))            \
             return rvv_trap_illegal_state(rv, 0);                              \
         if (dynamic_round)                                                     \
-            rvv_fp_begin_round(rv);                                            \
+            RVV_FP_BEGIN_ROUND(rv);                                            \
         else                                                                   \
             rvv_fp_begin_flags();                                              \
         rvv_exec_fp_wcvt(rv, ir, ir->vd, opfn);                                \
@@ -8418,7 +8424,7 @@ RVV_FP32_CVT_OP(vfcvt_rtz_x_f_v, rvv_fp_cvt_rtz_x_f32, false);
             !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))  \
             return rvv_trap_illegal_state(rv, 0);            \
         if (dynamic_round)                                   \
-            rvv_fp_begin_round(rv);                          \
+            RVV_FP_BEGIN_ROUND(rv);                          \
         else                                                 \
             rvv_fp_begin_flags();                            \
         rvv_exec_fp32_unary(rv, ir, ir->vd, opfn);           \
@@ -8452,7 +8458,7 @@ RVV_FP32_UNARY_OP(vfclass_v, rvv_fp_class32, false);
                                        wide_span))                   \
             return rvv_trap_illegal_state(rv, 0);                    \
         if (round_mode == RVV_NCVT_RM_DYN) {                         \
-            rvv_fp_begin_round(rv);                                  \
+            RVV_FP_BEGIN_ROUND(rv);                                  \
         } else {                                                     \
             rvv_fp_begin_flags();                                    \
             if (round_mode == RVV_NCVT_RM_ROD)                       \
@@ -8561,7 +8567,7 @@ RVOP(vfrdiv_vf, {
         !rvv_validate_data_reg(rv->csr_vtype, ir->vd) ||
         !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))
         return rvv_trap_illegal_state(rv, 0);
-    rvv_fp_begin_round(rv);
+    RVV_FP_BEGIN_ROUND(rv);
     for (uint32_t elem = rv->csr_vstart; elem < rv->csr_vl; elem++) {
         if (!rvv_mask_enabled_for_elem(rv, ir, elem)) {
             if (vma)
@@ -8593,7 +8599,7 @@ RVOP(vfrsub_vf, {
         !rvv_validate_data_reg(rv->csr_vtype, ir->vd) ||
         !rvv_validate_data_reg(rv->csr_vtype, ir->vs2))
         return rvv_trap_illegal_state(rv, 0);
-    rvv_fp_begin_round(rv);
+    RVV_FP_BEGIN_ROUND(rv);
     for (uint32_t elem = rv->csr_vstart; elem < rv->csr_vl; elem++) {
         if (!rvv_mask_enabled_for_elem(rv, ir, elem)) {
             if (vma)

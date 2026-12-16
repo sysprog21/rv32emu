@@ -946,17 +946,24 @@ static uint64_t rvv64_u_rec7(riscv_t *rv, uint64_t bits)
 }
 
 /* A float result under the usual mask and tail policies, with the rounding
- * mode and exception flags handled around it.
+ * mode and exception flags handled around it. Only an operation that rounds
+ * reads frm, so only such an operation traps on a reserved one, as at SEW=32.
  */
 static int rvv64_fp_arith(riscv_t *rv,
                           const rv_insn_t *ir,
                           int form,
-                          rvv64_fn fn)
+                          rvv64_fn fn,
+                          bool rounds)
 {
     if (!rvv64_group_ok(rv, ir->vd) || !rvv64_group_ok(rv, ir->vs2) ||
         (form == RVV64_VV && !rvv64_group_ok(rv, ir->vs1)))
         return RVV_EXEC_TRAP;
-    rvv_fp_begin_round(rv);
+    if (rounds) {
+        if (!rvv_fp_begin_round(rv))
+            return RVV_EXEC_TRAP;
+    } else {
+        rvv_fp_begin_flags();
+    }
     rvv64_exec_arith(rv, ir, ir->vd, form, fn);
     set_fflag(rv);
     return RVV_EXEC_DONE;
@@ -988,9 +995,10 @@ static int rvv64_fp_unary(riscv_t *rv,
 
     if (!rvv64_group_ok(rv, ir->vd) || !rvv64_group_ok(rv, ir->vs2))
         return RVV_EXEC_TRAP;
-    if (dynamic_round)
-        rvv_fp_begin_round(rv);
-    else
+    if (dynamic_round) {
+        if (!rvv_fp_begin_round(rv))
+            return RVV_EXEC_TRAP;
+    } else
         rvv_fp_begin_flags();
     for (uint32_t elem = rv->csr_vstart; elem < rv->csr_vl; elem++) {
         if (!rvv_mask_enabled_for_elem(rv, ir, elem)) {
@@ -1016,9 +1024,10 @@ static int rvv64_fp_reduction(riscv_t *rv,
 {
     if (rv->csr_vstart || !rvv64_group_ok(rv, ir->vs2))
         return RVV_EXEC_TRAP;
-    if (rounds)
-        rvv_fp_begin_round(rv);
-    else
+    if (rounds) {
+        if (!rvv_fp_begin_round(rv))
+            return RVV_EXEC_TRAP;
+    } else
         rvv_fp_begin_flags();
     rvv64_exec_reduction(rv, ir, fn);
     set_fflag(rv);
@@ -1034,7 +1043,10 @@ static int rvv64_fp_merge(riscv_t *rv, const rv_insn_t *ir, bool move)
 }
 
 #define V64_FARITH(form, fn) \
-    return rvv64_fp_arith(rv, ir, RVV64_##form, rvv64_op_##fn)
+    return rvv64_fp_arith(rv, ir, RVV64_##form, rvv64_op_##fn, true)
+/* Min, max and sign injection are exact: they never read frm. */
+#define V64_FEXACT(form, fn) \
+    return rvv64_fp_arith(rv, ir, RVV64_##form, rvv64_op_##fn, false)
 #define V64_FCMP(form, fn) \
     return rvv64_fp_compare(rv, ir, RVV64_##form, rvv64_cmp_##fn)
 
@@ -1063,25 +1075,25 @@ static int rvv_exec_sew64_fp(riscv_t *rv, const rv_insn_t *ir)
     case rv_insn_vfrdiv_vf:
         V64_FARITH(VF, frdiv);
     case rv_insn_vfmin_vv:
-        V64_FARITH(VV, fmin);
+        V64_FEXACT(VV, fmin);
     case rv_insn_vfmin_vf:
-        V64_FARITH(VF, fmin);
+        V64_FEXACT(VF, fmin);
     case rv_insn_vfmax_vv:
-        V64_FARITH(VV, fmax);
+        V64_FEXACT(VV, fmax);
     case rv_insn_vfmax_vf:
-        V64_FARITH(VF, fmax);
+        V64_FEXACT(VF, fmax);
     case rv_insn_vfsgnj_vv:
-        V64_FARITH(VV, fsgnj);
+        V64_FEXACT(VV, fsgnj);
     case rv_insn_vfsgnj_vf:
-        V64_FARITH(VF, fsgnj);
+        V64_FEXACT(VF, fsgnj);
     case rv_insn_vfsgnjn_vv:
-        V64_FARITH(VV, fsgnjn);
+        V64_FEXACT(VV, fsgnjn);
     case rv_insn_vfsgnjn_vf:
-        V64_FARITH(VF, fsgnjn);
+        V64_FEXACT(VF, fsgnjn);
     case rv_insn_vfsgnjx_vv:
-        V64_FARITH(VV, fsgnjx);
+        V64_FEXACT(VV, fsgnjx);
     case rv_insn_vfsgnjx_vf:
-        V64_FARITH(VF, fsgnjx);
+        V64_FEXACT(VF, fsgnjx);
     case rv_insn_vfmacc_vv:
         V64_FARITH(VV, fmacc);
     case rv_insn_vfmacc_vf:

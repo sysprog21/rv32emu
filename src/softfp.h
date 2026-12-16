@@ -172,7 +172,7 @@ static inline void set_fflag(riscv_t *rv)
     softfloat_exceptionFlags = 0;
 }
 
-static inline void set_rounding_mode(riscv_t *rv, uint8_t rm)
+static inline bool set_rounding_mode(riscv_t *rv, uint8_t rm)
 {
     const uint32_t frm = (rv->csr_fcsr >> FRM_SHIFT) & FRM_MASK;
 
@@ -196,7 +196,7 @@ static inline void set_rounding_mode(riscv_t *rv, uint8_t rm)
         softfloat_roundingMode = softfloat_round_near_maxMag;
         break;
     default:
-        __UNREACHABLE;
-        break;
+        return false;
     }
+    return true;
 }

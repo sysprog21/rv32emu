@@ -1450,7 +1450,7 @@ RVOP(fsd, {
 /* The arithmetic forms mirror the single-precision ones on 64-bit values. */
 #define D_ARITH(name, expr)                                 \
     RVOP(name, {                                            \
-        RV_SET_ROUNDING_MODE(ir->rm);                      \
+        RV_SET_ROUNDING_MODE(ir->rm);                       \
         const softfloat_float64_t a = f64_reg(rv, ir->rs1); \
         const softfloat_float64_t b = f64_reg(rv, ir->rs2); \
         (void) a;                                           \
@@ -1468,7 +1468,7 @@ D_ARITH(fdivd, f64_div(a, b))
 /* The fused forms take a third register. */
 #define D_FUSED(name, neg_product, neg_addend)              \
     RVOP(name, {                                            \
-        RV_SET_ROUNDING_MODE(ir->rm);                      \
+        RV_SET_ROUNDING_MODE(ir->rm);                       \
         softfloat_float64_t a = f64_reg(rv, ir->rs1);       \
         const softfloat_float64_t b = f64_reg(rv, ir->rs2); \
         softfloat_float64_t c = f64_reg(rv, ir->rs3);       \
@@ -1593,13 +1593,17 @@ RVOP(fcvtwud, {
     set_fflag(rv);
 })
 
-/* FCVT.D.W and FCVT.D.WU: every 32-bit integer is exact in a double. */
+/* FCVT.D.W and FCVT.D.WU: every 32-bit integer is exact in a double, but a
+ * reserved rm still makes the instruction illegal.
+ */
 RVOP(fcvtdw, {
+    RV_SET_ROUNDING_MODE(ir->rm);
     f64_set(rv, ir->rd, i32_to_f64((int32_t) rv->X[ir->rs1]));
     set_fflag(rv);
 })
 
 RVOP(fcvtdwu, {
+    RV_SET_ROUNDING_MODE(ir->rm);
     f64_set(rv, ir->rd, ui32_to_f64(rv->X[ir->rs1]));
     set_fflag(rv);
 })

@@ -180,10 +180,19 @@ USER_MEM_SIZE ?= 4096
 CFLAGS += -DMEM_SIZE=0x$(call compute_size, $(USER_MEM_SIZE))ULL
 endif
 
-# Emscripten memory cap
+# Emscripten: mk/wasm.mk sets the MEM_SIZE C macro per mode together with
+# -sINITIAL_MEMORY, so strip any earlier -DMEM_SIZE here to leave a single one
+# on the compile line. The device tree (CFLAGS_dt) is still derived from the
+# MEM_SIZE make variable above, so kernel boot must keep it at 512.
 ifeq ("$(CC_IS_EMCC)", "1")
+ifeq ($(CONFIG_SYSTEM),y)
+ifneq ($(CONFIG_ELF_LOADER),y)
+ifneq ($(strip $(MEM_SIZE)),512)
+$(error mk/wasm.mk fixes Emscripten guest RAM at 512 MiB; MEM_SIZE=$(MEM_SIZE) would not match the device tree)
+endif
+endif
+endif
 CFLAGS := $(filter-out -DMEM_SIZE=%,$(CFLAGS))
-CFLAGS += -DMEM_SIZE=0x20000000ULL
 endif
 
 # Dynamic link zlib

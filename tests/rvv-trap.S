@@ -21,6 +21,10 @@
     .equ SYSWRITE, 64
     .equ SYSEXIT, 93
     .equ ILLEGAL_INSN, 2
+    /* DZ|UF: the set bits catch a clear, and NX stays clear to catch a write
+     * from an operation that ran, such as the inexact sqrt(2.5).
+     */
+    .equ FFLAGS_SENTINEL, 0x0a
 
 /* Run insn, which must raise exactly one illegal-instruction trap. */
 .macro must_trap id, insn:vararg
@@ -53,13 +57,50 @@
     bne  t0, t1, fail
 .endm
 
+/* Store v8 as vl elements of sew bits and compare the word at off with word. */
+.macro expect_v8 id, sew, off, word
+    li   s1, \id
+    la   a1, out
+    vse\sew\().v v8, (a1)
+    lw   t0, \off(a1)
+    li   t1, \word
+    bne  t0, t1, fail
+.endm
+
+/* With v8 and fflags preset to sentinels, insn must trap and leave both
+ * untouched.
+ */
+.macro fp_trap id, chk, sew, insn:vararg
+    la   a1, sent
+    vle\sew\().v v8, (a1)
+    csrwi fflags, FFLAGS_SENTINEL
+    must_trap \id, \insn
+    csrr t0, fflags
+    li   t1, FFLAGS_SENTINEL
+    bne  t0, t1, fail
+    expect_v8 \chk, \sew, 0, 0x5a5a5a5a
+.endm
+
+/* With v8 preset to a sentinel, insn must run and leave word at off. */
+.macro fp_run id, chk, sew, off, word, insn:vararg
+    la   a1, sent
+    vle\sew\().v v8, (a1)
+    must_not_trap \id, \insn
+    expect_v8 \chk, \sew, \off, \word
+.endm
+
     .data
 src:    .byte 0x01, 0x02, 0x03, 0x04
 idx:    .byte 0x03, 0x02, 0x01, 0x00
 mask:   .byte 0x05, 0x00, 0x00, 0x00
 seg:    .byte 0x11, 0x21, 0x12, 0x22, 0x13, 0x23, 0x14, 0x24
-    .balign 4
-out:    .space 16
+    .balign 8
+f64_a:  .rept 4; .dword 0x4004000000000000; .endr   /* 2.5 */
+f64_b:  .rept 4; .dword 0x3ff0000000000000; .endr   /* 1.0 */
+f32_a:  .rept 4; .word 0x40200000; .endr            /* 2.5f */
+f32_b:  .rept 4; .word 0x3f800000; .endr            /* 1.0f */
+sent:   .fill 32, 1, 0x5a
+out:    .space 32
 ok_msg:
     .ascii "RVV trap OK\n"
     .equ ok_len, . - ok_msg
@@ -226,6 +267,42 @@ _start:
     must_trap 75, vfwadd.vv v8, v2, v3
     must_trap 76, vfncvt.f.f.w v8, v4
     must_not_trap 77, vfadd.vv v8, v2, v3
+
+    /* Reserved frm makes vector FP instructions that use dynamic rounding
+     * illegal (V 1.0 §13.3); those that do not round must still run. SEW=64
+     * goes through rv32_v_sew64.inc, SEW=32 through the template handlers.
+     * v2 holds 2.5 and v3 1.0; a SEW=64 result's high word is at offset 4.
+     */
+    la   a1, f64_a
+    vle64.v v2, (a1)
+    la   a1, f64_b
+    vle64.v v3, (a1)
+    csrwi frm, 5
+    fp_trap 78, 90, 64, vfadd.vv v8, v2, v3
+    fp_trap 80, 91, 64, vfsqrt.v v8, v2
+    fp_run  81, 92, 64, 0, 2, vfcvt.rtz.x.f.v v8, v2
+    fp_trap 82, 93, 64, vfredusum.vs v8, v2, v3
+    fp_run  83, 94, 64, 4, 0x40040000, vfredmax.vs v8, v2, v3
+    /* min and sign injection are exact, so they must run as at SEW=32. */
+    fp_run  102, 103, 64, 4, 0x3ff00000, vfmin.vv v8, v2, v3
+    fp_run  104, 105, 64, 4, 0x40040000, vfsgnj.vv v8, v2, v3
+    csrwi frm, 0
+    fp_run  79, 95, 64, 4, 0x400c0000, vfadd.vv v8, v2, v3
+    vsetvli t0, a0, e32, m1, tu, mu
+    la   a1, f32_a
+    vle32.v v2, (a1)
+    la   a1, f32_b
+    vle32.v v3, (a1)
+    csrwi frm, 5
+    fp_trap 84, 96, 32, vfadd.vv v8, v2, v3
+    fp_trap 85, 97, 32, vfsqrt.v v8, v2
+    fp_run  86, 98, 32, 0, 2, vfcvt.rtz.x.f.v v8, v2
+    fp_trap 87, 99, 32, vfredusum.vs v8, v2, v3
+    fp_run  88, 100, 32, 0, 0x40200000, vfredmax.vs v8, v2, v3
+    fp_run  106, 107, 32, 0, 0x3f800000, vfmin.vv v8, v2, v3
+    fp_run  108, 109, 32, 0, 0x40200000, vfsgnj.vv v8, v2, v3
+    csrwi frm, 0
+    fp_run  89, 101, 32, 0, 0x40600000, vfadd.vv v8, v2, v3
 
     /* vfslide1up cannot overlap its source, and a three-field segment is
      * legal.

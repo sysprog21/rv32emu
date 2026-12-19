@@ -227,6 +227,8 @@ GUEST_ASM_A_ZICSR_FENCEI_WORKS := \
     $(call guest-asm-arch-works,rv32ia_zicsr_zifencei)
 GUEST_ASM_C_ZICSR_WORKS := $(call guest-asm-arch-works,rv32ic_zicsr)
 GUEST_ASM_V_ZICSR_WORKS := $(call guest-asm-arch-works,rv32imv_zicsr)
+GUEST_ASM_F_ZICSR_WORKS := $(call guest-asm-arch-works,rv32imf_zicsr)
+GUEST_ASM_FD_ZICSR_WORKS := $(call guest-asm-arch-works,rv32imfd_zicsr)
 
 # A flat supervisor kernel exercises MMIO-mode TLBs without a guest libc.
 ifeq ($(CONFIG_SYSTEM),y)
@@ -731,6 +733,23 @@ check-rv32d-smoke: $(BIN)
 	    -static -fno-pie -no-pie -Wl,-e,_start tests/rv32d-smoke.S \
 	    -o $(OUT)/rv32d-smoke.elf
 	$(call check-test, , $(OUT)/rv32d-smoke.elf, rv32d-smoke.elf, tail -n 1,$(EXPECTED_rv32d_smoke))
+endif
+
+# fp-rm-trap installs a machine-mode trap vector like rvv-trap; needs a
+# user-mode emulator with F and Zicsr.  The probe is empty for RV32E (missing
+# s8-s11) and when no cross toolchain is configured.
+EXPECTED_fp-rm-trap = FP rounding trap OK
+$(eval $(call guest-asm-check-target,fp-rm-trap,rv32imf_zicsr))
+# The -d build adds the double-precision cases (guarded by __riscv_d), so it
+# is probed with its own ISA string: accepting F does not imply accepting D.
+$(eval $(call guest-asm-check-target,fp-rm-trap,rv32imfd_zicsr,-d))
+ifneq ($(CONFIG_SYSTEM),y)
+ifeq ($(CONFIG_EXT_F)$(CONFIG_Zicsr)$(GUEST_ASM_F_ZICSR_WORKS),yyy)
+CHECK_TARGETS += check-fp-rm-trap
+ifeq ($(CONFIG_EXT_D)$(GUEST_ASM_FD_ZICSR_WORKS),yy)
+CHECK_TARGETS += check-fp-rm-trap-d
+endif
+endif
 endif
 
 ifeq ($(CONFIG_EXT_V)$(RUN_USER_ELF),yy)

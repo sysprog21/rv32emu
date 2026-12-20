@@ -248,6 +248,26 @@ EOF
     do_patch_doom
 
     do_patch_quake
+
+    do_patch_fix_rpath
+}
+
+# Buildroot's host-finalize runs 'fix-rpath host' on every make without passing
+# TOOLCHAIN_EXTERNAL_DOWNLOAD_INSTALL_DIR, so fix-rpath does not skip the
+# external toolchain as intended. It then drops the glibc RPATH added by
+# patch_glibc because that path is outside HOST_DIR, which breaks the toolchain
+# on older-glibc hosts. Pass the variable so the toolchain is skipped.
+function do_patch_fix_rpath
+{
+    local br_makefile="${SRC_DIR}/buildroot/Makefile"
+    local var='TOOLCHAIN_EXTERNAL_DOWNLOAD_INSTALL_DIR'
+
+    grep -qF "${var}=\$(${var})" "${br_makefile}" && return 0
+    sed -i "s|^\([[:space:]]*\)\(\$(TOPDIR)/support/scripts/fix-rpath host\)$|\1${var}=\$(${var}) \\\\\n\1\2|" "${br_makefile}"
+    if ! grep -qF "${var}=\$(${var})" "${br_makefile}"; then
+        print_error "Failed to patch the fix-rpath host invocation in ${br_makefile}"
+        exit 1
+    fi
 }
 
 # Use custom prebuilt external toolchain if BUILDROOT_TOOLCHAIN_URL is set,
@@ -268,6 +288,10 @@ function do_toolchain_url
 
 function do_buildroot
 {
+    local toolchain_dir="${SRC_DIR}/buildroot/output/host/opt/ext-toolchain"
+
+    source "${SCRIPT_DIR}/patch_glibc.sh" || exit 1
+
     cp -f assets/system/configs/buildroot.config ${SRC_DIR}/buildroot/.config
     do_toolchain_url
     cp -f assets/system/configs/busybox.config ${SRC_DIR}/buildroot/busybox.config
@@ -278,6 +302,12 @@ function do_buildroot
     do_patch_buildroot
     pushd ${SRC_DIR}/buildroot
     ASSERT make olddefconfig
+    ASSERT make toolchain-external-custom-extract
+
+    # Patch the extracted toolchain before anything is compiled with it. If a
+    # manual clean under ${SRC_DIR}/buildroot re-extracts it, re-run this
+    # script to patch it again.
+    ASSERT patch_glibc "${toolchain_dir}"
     ASSERT make ${PARALLEL}
     popd
     ASSERT cp -f ${SRC_DIR}/buildroot/output/images/rootfs.cpio ${OUTPUT_DIR}

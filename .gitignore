@@ -30,6 +30,7 @@ build/map/
 build/path/
 build/rv32emu-prebuilt.tar.gz
 build/linux-x86-softfp/
+build/glibc-*/
 build/riscv32/
 build/sha1sum-*
 build/.effective-config

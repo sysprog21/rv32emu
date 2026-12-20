@@ -146,6 +146,11 @@ CFLAGS_dt += -DMEM_START=0x$(MEM_START) \
              -DINITRD_END=0x0
 endif
 
+# Advertise the B extensions the emulator is built with, so the guest kernel
+# enables its Zba/Zbb/Zbc fast paths. Zbkb is not implemented and never listed.
+DT_RISCV_ISA := rv32ima$(if $(filter y,$(CONFIG_Zba)),_zba)$(if $(filter y,$(CONFIG_Zbb)),_zbb)$(if $(filter y,$(CONFIG_Zbc)),_zbc)$(if $(filter y,$(CONFIG_Zbs)),_zbs)
+CFLAGS_dt += -DRISCV_ISA='"$(DT_RISCV_ISA)"'
+
 ifneq ($(CONFIG_ROOTFS_EXT4),y)
 CFLAGS += -DMEM_SIZE=0x$(REAL_MEM_SIZE) -DDTB_SIZE=0x$(REAL_DTB_SIZE) -DINITRD_SIZE=0x$(REAL_INITRD_SIZE)
 else

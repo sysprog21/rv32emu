@@ -1158,7 +1158,7 @@ void rv_refresh_vsnd(riscv_t *rv)
      * guest-visible status and used-ring entries here on the emulator
      * thread before propagating the resulting interrupt to the PLIC.
      */
-    virtio_snd_refresh_queue(attr->vsnd);
+    virtio_snd_refresh_queue(attr->vsnd, rv->csr_cycle);
     emu_update_vsnd_interrupts(rv);
     rv->last_vsnd_refresh = rv->csr_cycle;
 }

@@ -301,6 +301,10 @@ typedef struct {
     struct list_head buf_queue;
     virtio_snd_state_t *vsnd;
     vsnd_stream_sel_t v;
+    /* Earliest guest time to return the next played buffer. Only the emulator
+     * thread touches it.
+     */
+    uint64_t next_publish_cycle;
 } virtio_snd_prop_t;
 
 typedef struct {
@@ -450,7 +454,43 @@ static bool vsnd_queue_completion(virtio_snd_state_t *vsnd,
     return true;
 }
 
-static vsnd_buf_queue_node_t *vsnd_completed_pop(virtio_snd_state_t *vsnd)
+/* The hart's clock, as "timebase-frequency" in minimal.dts declares it. */
+#define VSND_GUEST_HZ 65000000ULL
+
+/* The guest driver tracks playback as a position in its ring, so one that sees
+ * the whole ring return at once reads it as not having moved. The host cannot
+ * be relied on to pace playback (ALSA's "null" device does not), and its clock
+ * is not the guest's, which runs as fast as the hart executes and times the
+ * driver's write timeout. So return played buffers at most one per half period
+ * of guest time: apart enough for the driver to see each one, while leaving
+ * room to catch up with a host that plays faster than the guest clock runs.
+ */
+static bool vsnd_completion_due(virtio_snd_priv_t *p,
+                                const vsnd_buf_queue_node_t *node,
+                                uint64_t now_cycle)
+{
+    /* Buffers that carry no audio are returned at once. */
+    if (!node->len)
+        return true;
+
+    virtio_snd_prop_t *props = &p->props[node->stream_id];
+    if (now_cycle == VSND_FLUSH) {
+        props->next_publish_cycle = 0;
+        return true;
+    }
+    if (now_cycle < props->next_publish_cycle)
+        return false;
+
+    uint32_t bytes_per_sec = (uint32_t) pcm_rate_tbl[props->pp.rate] *
+                             props->pp.channels * VSND_CNFA_FRAME_SZ;
+    if (bytes_per_sec)
+        props->next_publish_cycle =
+            now_cycle + node->len * VSND_GUEST_HZ / bytes_per_sec / 2;
+    return true;
+}
+
+static vsnd_buf_queue_node_t *vsnd_completed_pop(virtio_snd_state_t *vsnd,
+                                                 uint64_t now_cycle)
 {
     virtio_snd_priv_t *p = vsnd_priv(vsnd);
 
@@ -463,7 +503,10 @@ static vsnd_buf_queue_node_t *vsnd_completed_pop(virtio_snd_state_t *vsnd)
 
     vsnd_buf_queue_node_t *node =
         list_last_entry(&p->completed_queue, vsnd_buf_queue_node_t, q);
-    list_del(&node->q);
+    if (vsnd_completion_due(p, node, now_cycle))
+        list_del(&node->q);
+    else
+        node = NULL;
     pthread_mutex_unlock(&p->completed_mutex);
     return node;
 }
@@ -626,6 +669,9 @@ static void vsnd_reset_stream(virtio_snd_prop_t *props)
     props->pp.hdr.hdr.code = VIRTIO_SND_R_PCM_SET_PARAMS;
     props->lock.releasing = false;
     pthread_mutex_unlock(&props->lock.lock);
+
+    /* A reboot restarts the hart's cycle count, so drop the old deadline. */
+    props->next_publish_cycle = 0;
 }
 
 static void virtio_snd_update_status(virtio_snd_state_t *vsnd, uint32_t status)
@@ -648,7 +694,7 @@ static void virtio_snd_update_status(virtio_snd_state_t *vsnd, uint32_t status)
         for (uint32_t i = 0; i < VSND_DEV_CNT_MAX; i++)
             vsnd_reset_stream(&p->props[i]);
 
-        virtio_snd_refresh_queue(vsnd);
+        virtio_snd_refresh_queue(vsnd, VSND_FLUSH);
     }
 
     memset(vsnd, 0, sizeof(*vsnd));
@@ -985,6 +1031,8 @@ static uint32_t virtio_snd_pcm_prepare(virtio_snd_state_t *vsnd,
         Pa_AbortStream(props->pa_stream);
 
     vsnd_cancel_pending_and_wait(props, VSND_CANCEL_DRAIN_TX);
+    /* The dropped buffers were not played, so do not pace their return. */
+    virtio_snd_refresh_queue(vsnd, VSND_FLUSH);
 
     if (props->pa_stream && !vsnd_close_stream(props))
         goto prepare_failed;
@@ -1165,7 +1213,7 @@ static uint32_t virtio_snd_pcm_release(virtio_snd_state_t *vsnd,
      * been returned to the used ring. This function runs on the emulator
      * thread, so publishing here preserves single-threaded guest RAM access.
      */
-    virtio_snd_refresh_queue(vsnd);
+    virtio_snd_refresh_queue(vsnd, VSND_FLUSH);
 
     if (!vsnd_close_stream(props))
         return VIRTIO_SND_S_IO_ERR;
@@ -1385,6 +1433,7 @@ static int virtio_snd_tx_desc_handler(virtio_snd_state_t *vsnd,
         props->lock.pending_pcm_bytes += node->len;
     } else {
         uint32_t status = accepting ? VIRTIO_SND_S_IO_ERR : VIRTIO_SND_S_OK;
+        node->len = 0; /* never played, so returned without pacing */
         vsnd_finish_node_locked(props, node, status, 0);
     }
     pthread_mutex_unlock(&props->lock.lock);
@@ -2087,12 +2136,12 @@ void vsnd_delete(virtio_snd_state_t *vsnd)
     free(vsnd);
 }
 
-void virtio_snd_refresh_queue(virtio_snd_state_t *vsnd)
+void virtio_snd_refresh_queue(virtio_snd_state_t *vsnd, uint64_t now_cycle)
 {
     if (!vsnd || !vsnd->priv)
         return;
     for (;;) {
-        vsnd_buf_queue_node_t *node = vsnd_completed_pop(vsnd);
+        vsnd_buf_queue_node_t *node = vsnd_completed_pop(vsnd, now_cycle);
         if (!node)
             break;
         virtio_snd_complete_tx_request(vsnd, node->desc_idx, node->status_addr,

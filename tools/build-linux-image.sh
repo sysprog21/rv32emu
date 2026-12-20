@@ -325,8 +325,11 @@ function do_linux
     export CROSS_COMPILE=riscv32-buildroot-linux-gnu-
     export ARCH=riscv
     pushd ${SRC_DIR}/linux
+    # Read by mk/external.mk, which must know what the objects were built from.
+    echo unfinished > .built-version
     ASSERT make olddefconfig
     ASSERT make ${PARALLEL}
+    make -s kernelversion > .built-version
     popd
     ASSERT cp -f ${SRC_DIR}/linux/arch/riscv/boot/Image ${OUTPUT_DIR}
     ASSERT cp -f ${SRC_DIR}/linux/arch/riscv/boot/Image.gz ${OUTPUT_DIR}

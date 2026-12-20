@@ -226,7 +226,11 @@ uint32_t virtio_snd_read(virtio_snd_state_t *vsnd, uint32_t addr);
 
 void virtio_snd_write(virtio_snd_state_t *vsnd, uint32_t addr, uint32_t value);
 
-void virtio_snd_refresh_queue(virtio_snd_state_t *vsnd);
+/* Return completed buffers to the guest: those due at hart cycle @now_cycle,
+ * or all of them for VSND_FLUSH.
+ */
+#define VSND_FLUSH UINT64_MAX
+void virtio_snd_refresh_queue(virtio_snd_state_t *vsnd, uint64_t now_cycle);
 #endif /* RV32_HAS(VIRTIO_SND) */
 
 #if RV32_HAS(VIRTIO_NET)

@@ -147,6 +147,10 @@ BUILDROOT_DATA_SHA_CMD := $(SHA1SUM)
 # Linux kernel (uses lazy evaluation to avoid parse-time network calls)
 LINUX_VERSION := 6
 LINUX_PATCHLEVEL := 18
+# Pinned because 6.18.69 drops every raw-socket packet (ping) through a partial
+# backport of the sk_filter_reason() change. Leave empty to track the newest
+# 6.18.y, once a fixed release passes the boot tests.
+LINUX_SUBLEVEL ?= 68
 LINUX_CDN_BASE_URL := https://cdn.kernel.org/pub/linux/kernel
 LINUX_CDN_VERSION_URL := $(LINUX_CDN_BASE_URL)/v$(LINUX_VERSION).x
 LINUX_DATA_DEST := /tmp/linux
@@ -216,13 +220,16 @@ EXTERNAL_DATA_STATIC := DOOM QUAKE TIMIDITY BUILDROOT SIMPLEFS UBOOT
 $(foreach T,$(EXTERNAL_DATA_STATIC),$(eval $(call download-extract-verify,$(T))))
 
 # Linux kernel: special rule with lazy network detection (avoids parse-time wget)
-# Detects latest patch version and SHA only when this target is actually built
+# Detects the patch version (latest, or LINUX_SUBLEVEL when pinned) and SHA only
+# when this target is actually built
 # Note: Uses awk for portable version sorting (sort -V is GNU-specific)
+# Unless the tree last built this very version, extract with -m: an older
+# release has older timestamps, so kbuild would keep the newer one's objects.
 $(LINUX_DATA_DEST)/linux-$(LINUX_VERSION).$(LINUX_PATCHLEVEL).%.tar.gz:
 	$(Q)mkdir -p $(LINUX_DATA_DEST)
 	$(VECHO) "  GET\t$@\n"
 	$(Q)LINUX_TARBALL=$$(wget -q -O- $(LINUX_CDN_VERSION_URL) 2>/dev/null | \
-		grep -oE 'linux-$(LINUX_VERSION)\.$(LINUX_PATCHLEVEL)\.[0-9]+\.tar\.gz' | \
+		grep -oE 'linux-$(LINUX_VERSION)\.$(LINUX_PATCHLEVEL)\.$(or $(LINUX_SUBLEVEL),[0-9]+)\.tar\.gz' | \
 		awk -F'[.-]' '{print $$4, $$0}' | sort -rn | head -1 | awk '{print $$2}'); \
 	if [ -z "$$LINUX_TARBALL" ]; then \
 		echo "Error: Failed to detect Linux kernel tarball from $(LINUX_CDN_VERSION_URL)"; \
@@ -235,7 +242,8 @@ $(LINUX_DATA_DEST)/linux-$(LINUX_VERSION).$(LINUX_PATCHLEVEL).%.tar.gz:
 		exit 1; \
 	fi; \
 	wget -q --show-progress --continue "$(LINUX_CDN_VERSION_URL)/$$LINUX_TARBALL" && \
-	tar -xf "$$LINUX_TARBALL" --strip-components=$(LINUX_DATA_SKIP_DIR_LEVEL) -C $(LINUX_DATA_DEST) && \
+	TAR_M=$$(test "linux-$$(cat $(LINUX_DATA_DEST)/.built-version 2>/dev/null).tar.gz" = "$$LINUX_TARBALL" || echo m) && \
+	tar -x$${TAR_M}f "$$LINUX_TARBALL" --strip-components=$(LINUX_DATA_SKIP_DIR_LEVEL) -C $(LINUX_DATA_DEST) && \
 	if [ -z "$(LINUX_DATA_SHA_CMD)" ]; then \
 		echo "Skipping SHA verification for $$LINUX_TARBALL (no SHA tool available)"; \
 	elif ! echo "$$LINUX_SHA  $$LINUX_TARBALL" | $(LINUX_DATA_SHA_CMD) -c - >/dev/null 2>&1; then \

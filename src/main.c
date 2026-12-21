@@ -455,13 +455,14 @@ static bool dump_test_signature(const char UNUSED *prog_name)
 #define CYCLE_PER_STEP 100
 #endif
 #endif
-/* MEM_SIZE is defined by Makefile:
- * - SYSTEM mode (kernel): configurable, default 512 MiB
- * - User-mode: configurable via USER_MEM_SIZE, default 256 MiB
- * With demand paging, physical memory is allocated only when accessed.
+/* MEM_SIZE (in bytes) comes from the build. Its sizes and make variables
+ * (in MiB) are set in mk/system.mk: native builds get -DMEM_SIZE there,
+ * Emscripten builds from mk/wasm.mk, derived from EMCC_*_MEM_SIZE. With
+ * demand paging, physical memory is allocated only when accessed.
+ * Building without the Makefile is not supported.
  */
 #ifndef MEM_SIZE
-#define MEM_SIZE (256ULL * 1024 * 1024) /* 256 MiB default */
+#error "MEM_SIZE must be defined by the build; see mk/system.mk and mk/wasm.mk"
 #endif
 #define STACK_SIZE 0x1000       /* 4096 */
 #define ARGS_OFFSET_SIZE 0x1000 /* 4096 */

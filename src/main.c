@@ -465,10 +465,10 @@ static bool dump_test_signature(const char UNUSED *prog_name)
  *   tree is sized from MEM_SIZE, so the build rejects an Emscripten kernel
  *   build whose MEM_SIZE differs from EMCC_SYSTEM_MEM_SIZE.
  * With demand paging, physical memory is allocated only when accessed.
- * The definition below applies only to builds that bypass the Makefile.
+ * Building without the Makefile is not supported.
  */
 #ifndef MEM_SIZE
-#define MEM_SIZE (256ULL * 1024 * 1024) /* 256 MiB */
+#error "MEM_SIZE must be defined by the build; see mk/system.mk"
 #endif
 #define STACK_SIZE 0x1000       /* 4096 */
 #define ARGS_OFFSET_SIZE 0x1000 /* 4096 */

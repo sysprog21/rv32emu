@@ -455,13 +455,20 @@ static bool dump_test_signature(const char UNUSED *prog_name)
 #define CYCLE_PER_STEP 100
 #endif
 #endif
-/* MEM_SIZE is defined by Makefile:
- * - SYSTEM mode (kernel): configurable, default 512 MiB
- * - User-mode: configurable via USER_MEM_SIZE, default 256 MiB
+/* MEM_SIZE (in bytes) comes from the Makefile; the make variables are in MiB:
+ * - SYSTEM mode, kernel boot: make MEM_SIZE=<MiB>, default 512 MiB
+ * - User mode, and SYSTEM mode with the ELF loader:
+ *   make USER_MEM_SIZE=<MiB>, default 4 GiB
+ * - Emscripten: EMCC_SYSTEM_MEM_SIZE (512 MiB) for any SYSTEM build, ELF
+ *   loader included, or EMCC_USER_MEM_SIZE (256 MiB) otherwise, both in
+ *   mk/system.mk; mk/wasm.mk sizes -sINITIAL_MEMORY from them. The device
+ *   tree is sized from MEM_SIZE, so the build rejects an Emscripten kernel
+ *   build whose MEM_SIZE differs from EMCC_SYSTEM_MEM_SIZE.
  * With demand paging, physical memory is allocated only when accessed.
+ * Building without the Makefile is not supported.
  */
 #ifndef MEM_SIZE
-#define MEM_SIZE (256ULL * 1024 * 1024) /* 256 MiB default */
+#error "MEM_SIZE must be defined by the build; see mk/system.mk"
 #endif
 #define STACK_SIZE 0x1000       /* 4096 */
 #define ARGS_OFFSET_SIZE 0x1000 /* 4096 */

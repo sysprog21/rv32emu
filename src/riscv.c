@@ -33,6 +33,7 @@
 #include <unistd.h>
 #define FILENO(x) fileno(x)
 #else
+#include <io.h>
 #define FILENO(x) _fileno(x)
 #ifndef STDIN_FILENO
 #define STDIN_FILENO FILENO(stdin)
@@ -293,6 +294,25 @@ static void rv_remap_stdstream(riscv_t *rv,
         /* store new fd to make the vm_attr_t consistent */
         int new_fd = FILENO(file);
         assert(new_fd != -1);
+
+#if defined(_WIN32)
+        /* The CRT opens the standard streams in text mode, which translates
+         * line endings and treats 0x1a as end of file on input. The guest
+         * expects its bytes to pass through unmodified. _fileno() returns -2
+         * for a stream with no attached handle, which has no mode to set.
+         *
+         * Keep a console stdin in text mode, as Enter produces \r\n there and
+         * the guest would otherwise see a stray \r at the end of each line.
+         */
+        bool is_console_stdin =
+            fd == STDIN_FILENO && new_fd >= 0 && _isatty(new_fd);
+        if (!is_console_stdin && new_fd >= 0 &&
+            _setmode(new_fd, _O_BINARY) == -1)
+            rv_log_error(
+                "Failed to set binary mode on host fd %d, guest I/O "
+                "will be translated",
+                new_fd);
+#endif
 
         if (fd == STDIN_FILENO)
             attr->fd_stdin = new_fd;

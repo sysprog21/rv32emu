@@ -9,6 +9,20 @@ _MK_SYSTEM_INCLUDED := 1
 MiB = 1024*1024
 compute_size = $(shell echo "obase=16; ibase=10; $(1)*$(MiB)" | bc)
 
+# Emscripten guest RAM, in MiB. mk/wasm.mk derives -DMEM_SIZE and
+# -sINITIAL_MEMORY from these; kernel boot also checks REAL_MEM_SIZE against
+# the SYSTEM value below.
+EMCC_SYSTEM_MEM_SIZE := 512
+EMCC_USER_MEM_SIZE := 256
+# Without mmap, memory_new() refuses a guest arena above 512 MiB.
+ifeq ("$(CC_IS_EMCC)", "1")
+$(foreach v,EMCC_SYSTEM_MEM_SIZE EMCC_USER_MEM_SIZE,$(if $(filter-out 0,$(shell [ "$($(v))" -ge 1 ] 2>/dev/null && [ "$($(v))" -le 512 ]; echo $$?)),$(error $(v)=$($(v)) MiB is outside 1-512 MiB, the limit memory_new() enforces without mmap)))
+endif
+
+# Set below when SYSTEM mode boots a kernel (no ELF loader); override ignores
+# any command-line or environment value.
+override SYSTEM_KERNEL_BOOT :=
+
 # System Mode Configuration
 
 ifeq ($(CONFIG_SYSTEM),y)
@@ -104,6 +118,7 @@ OBJS_EXT += dtc/libfdt/fdt.o dtc/libfdt/fdt_ro.o dtc/libfdt/fdt_rw.o dtc/libfdt/
 
 # Memory configuration for kernel mode (ELF_LOADER=n)
 ifneq ($(CONFIG_ELF_LOADER),y)
+override SYSTEM_KERNEL_BOOT := y
 
 MEM_START ?= 0
 MEM_SIZE ?= 512
@@ -126,6 +141,15 @@ endif
 
 
 REAL_MEM_SIZE = $(call compute_size, $(MEM_SIZE))
+# The device tree below is derived from REAL_MEM_SIZE, so on Emscripten it
+# must match the guest RAM set by EMCC_SYSTEM_MEM_SIZE above. Check the
+# effective value.
+ifeq ("$(CC_IS_EMCC)", "1")
+EMCC_SYSTEM_REAL_MEM_SIZE := $(call compute_size, $(EMCC_SYSTEM_MEM_SIZE))
+ifneq ($(strip $(REAL_MEM_SIZE)),$(EMCC_SYSTEM_REAL_MEM_SIZE))
+$(error Emscripten guest RAM is $(EMCC_SYSTEM_MEM_SIZE) MiB (0x$(EMCC_SYSTEM_REAL_MEM_SIZE)), set by EMCC_SYSTEM_MEM_SIZE in mk/system.mk; the device tree would use 0x$(strip $(REAL_MEM_SIZE)))
+endif
+endif
 REAL_DTB_SIZE = $(call compute_size, $(DTB_SIZE))
 ifneq ($(CONFIG_ROOTFS_EXT4),y)
 REAL_INITRD_SIZE = $(call compute_size, $(INITRD_SIZE))
@@ -152,15 +176,11 @@ DT_RISCV_ISA := rv32ima$(if $(filter y,$(CONFIG_Zba)),_zba)$(if $(filter y,$(CON
 CFLAGS_dt += -DRISCV_ISA='"$(DT_RISCV_ISA)"'
 
 ifneq ($(CONFIG_ROOTFS_EXT4),y)
-CFLAGS += -DMEM_SIZE=0x$(REAL_MEM_SIZE) -DDTB_SIZE=0x$(REAL_DTB_SIZE) -DINITRD_SIZE=0x$(REAL_INITRD_SIZE)
+CFLAGS += -DDTB_SIZE=0x$(REAL_DTB_SIZE) -DINITRD_SIZE=0x$(REAL_INITRD_SIZE)
 else
-CFLAGS += -DMEM_SIZE=0x$(REAL_MEM_SIZE) -DDTB_SIZE=0x$(REAL_DTB_SIZE)
+CFLAGS += -DDTB_SIZE=0x$(REAL_DTB_SIZE)
 endif
 
-else
-# ELF loader mode: 4GB virtual address space
-USER_MEM_SIZE ?= 4096
-CFLAGS += -DMEM_SIZE=0x$(call compute_size, $(USER_MEM_SIZE))ULL
 endif
 
 # System Target
@@ -179,16 +199,18 @@ system: $(system_deps)
 
 .PHONY: system
 
+endif
+
+# Native guest RAM (the MEM_SIZE C macro). Emscripten builds take it from
+# mk/wasm.mk instead, sized together with -sINITIAL_MEMORY.
+ifneq ("$(CC_IS_EMCC)", "1")
+ifeq ($(SYSTEM_KERNEL_BOOT),y)
+CFLAGS += -DMEM_SIZE=0x$(REAL_MEM_SIZE)
 else
-# Non-SYSTEM mode: 4GB virtual address space for user programs
+# User mode and the ELF loader: 4 GiB virtual address space
 USER_MEM_SIZE ?= 4096
 CFLAGS += -DMEM_SIZE=0x$(call compute_size, $(USER_MEM_SIZE))ULL
 endif
-
-# Emscripten memory cap
-ifeq ("$(CC_IS_EMCC)", "1")
-CFLAGS := $(filter-out -DMEM_SIZE=%,$(CFLAGS))
-CFLAGS += -DMEM_SIZE=0x20000000ULL
 endif
 
 # Dynamic link zlib

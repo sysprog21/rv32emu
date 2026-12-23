@@ -108,19 +108,28 @@ CFLAGS_emcc += -sALLOW_MEMORY_GROWTH \
                -O3 \
                -w
 
+# The initial wasm heap is the guest RAM (EMCC_*_MEM_SIZE in mk/system.mk)
+# plus headroom for the emulator itself, so the two cannot drift apart.
+EMCC_SYSTEM_HEAP_HEADROOM := 256
+EMCC_USER_HEAP_HEADROOM := 64
+EMCC_SYSTEM_INITIAL_MEMORY := $(shell echo $$(($(EMCC_SYSTEM_MEM_SIZE) + $(EMCC_SYSTEM_HEAP_HEADROOM))))
+EMCC_USER_INITIAL_MEMORY := $(shell echo $$(($(EMCC_USER_MEM_SIZE) + $(EMCC_USER_HEAP_HEADROOM))))
+EMCC_SYSTEM_MEM_BYTES := $(call compute_size, $(EMCC_SYSTEM_MEM_SIZE))
+EMCC_USER_MEM_BYTES := $(call compute_size, $(EMCC_USER_MEM_SIZE))
+
 # System mode: kernel + rootfs fetched on demand, DTB embedded (1.5 KB).
 # User mode: small ELFs + game binaries embedded (~4 MiB); large game data
 # (DOOM1.WAD, Quake pak0.pak, timidity instrument set) is fetched on demand
 # from the same origin and written to MEMFS at the paths the binaries expect.
 ifeq ($(CONFIG_SYSTEM),y)
-CFLAGS_emcc += -sINITIAL_MEMORY=768MB \
-               -DMEM_SIZE=0x20000000 \
+CFLAGS_emcc += -sINITIAL_MEMORY=$(EMCC_SYSTEM_INITIAL_MEMORY)MB \
+               -DMEM_SIZE=0x$(EMCC_SYSTEM_MEM_BYTES) \
                -sEXPORTED_RUNTIME_METHODS='["callMain","FS"]' \
                --embed-file build/minimal.dtb@/minimal.dtb \
                --pre-js $(WEB_JS_RESOURCES)/system-pre.js
 else
-CFLAGS_emcc += -sINITIAL_MEMORY=320MB \
-               -DMEM_SIZE=0x10000000 \
+CFLAGS_emcc += -sINITIAL_MEMORY=$(EMCC_USER_INITIAL_MEMORY)MB \
+               -DMEM_SIZE=0x$(EMCC_USER_MEM_BYTES) \
                -sEXPORTED_RUNTIME_METHODS='["callMain","FS"]' \
                --embed-file build/jit-bf.elf@/jit-bf.elf \
                --embed-file build/coro.elf@/coro.elf \

@@ -615,6 +615,9 @@ int main(int argc, char **args)
     if (opt_arch_test && !dump_test_signature(opt_prog_name))
         attr.exit_code = EXIT_FAILURE;
 
+    /* sample before rv_delete(), which resets the memory statistics */
+    const uint64_t mem_usage = memory_get_usage();
+
     /* finalize the RISC-V runtime */
     rv_delete(rv);
     /*
@@ -622,7 +625,6 @@ int main(int argc, char **args)
      * to prevent multiple atexit()'s callback be called.
      */
     rv = NULL;
-    uint64_t mem_usage = memory_get_usage();
     rv_log_info("Peak memory usage: %" PRIu64 " KB (%" PRIu64 " MB)",
                 mem_usage / 1024, mem_usage / (1024 * 1024));
     rv_log_info("RISC-V emulator is destroyed");

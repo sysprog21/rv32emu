@@ -106,47 +106,45 @@ static inline bool rvv_require_valid_state(riscv_t *rv)
 }
 
 /* Raise an illegal-instruction exception with the supplied tval. Returns
- * false so callers can write return rvv_trap_illegal_state(rv, tval);
- * directly and have the RVOP impl propagate the trap to the dispatcher
- * (which interprets false as "trap raised, stop block dispatch").
+ * false so the RVOP impl can propagate the trap to the dispatcher (which
+ * interprets false as "trap raised, stop block dispatch").
  *
- * The companion rvv_require_operable / rvv_check_data_reg helpers
- * below preserve their original "true = trap raised, false = OK" caller
- * convention by EXPLICITLY returning true after invoking this helper, so
- * the long-standing if (rvv_require_operable(rv, ir)) return false; and
- * if (rvv_check_data_reg(rv, reg)) return false; patterns continue to
- * mean what they look like.
+ * This does not sync the handler's cycle count; handlers use
+ * rvv_trap_illegal_state() below. Call it directly only from a helper
+ * whose caller has already stored cycle into rv->csr_cycle.
  */
-static inline bool rvv_trap_illegal_state(riscv_t *rv, uint32_t tval)
+static inline bool rvv_raise_illegal(riscv_t *rv, uint32_t tval)
 {
     SET_CAUSE_AND_TVAL_THEN_TRAP(rv, ILLEGAL_INSN, tval);
     return false;
 }
 
-/* Validate the vector unit is in a runnable state. Returns true (with the
- * trap raised) when vill is set or vtype is otherwise unsupported; returns
- * false when the caller may proceed.
+/* The handler-scope form, so callers can write
+ * return rvv_trap_illegal_state(rv, tval); directly. Like
+ * RV_EXC_MISALIGN_HANDLER(), it stores the handler's cycle into
+ * rv->csr_cycle before trapping, so the trap handler and a later cycle read
+ * see the instructions already retired in the block. It names the handler's
+ * cycle and so may be used only inside an RVOP body.
  *
- * Per V 1.0 §3.5 every standard vector instruction is resumable from
- * vstart; helpers iterate from rv->csr_vstart and clear vstart=0 on
- * successful completion. This routine intentionally does NOT trap on
- * non-zero vstart so that a trap-resume sequence can re-execute the
- * faulted instruction from where it left off.
+ * The companion rvv_require_operable / rvv_check_data_reg macros below keep
+ * their "true = trap raised, false = OK" caller convention, so
+ * if (rvv_require_operable(rv, ir)) return false; and
+ * if (rvv_check_data_reg(rv, reg)) return false; mean what they look like.
  */
+#define rvv_trap_illegal_state(rv_, tval_) \
+    ({                                     \
+        riscv_t *__rv = (rv_);             \
+        __rv->compressed = false;          \
+        __rv->csr_cycle = cycle;           \
+        rvv_raise_illegal(__rv, (tval_));  \
+    })
+
+/* Results of rvv_prologue() and the SEW=64 executor. */
 enum {
     RVV_EXEC_CONT = 0, /* not handled here, run the handler */
     RVV_EXEC_DONE = 1, /* executed, skip the handler */
-    RVV_EXEC_TRAP = 2, /* illegal instruction raised */
+    RVV_EXEC_TRAP = 2, /* illegal instruction, the caller raises it */
 };
-
-static inline bool rvv_require_valid_operable(riscv_t *rv)
-{
-    if (!rvv_require_valid_state(rv)) {
-        rvv_trap_illegal_state(rv, 0);
-        return true;
-    }
-    return false;
-}
 
 /* Agnostic tail elements are written only when the instruction did some work:
  * with vstart >= vl nothing is updated, the tail included (V 1.0 3.7).
@@ -466,13 +464,14 @@ static inline bool rvv_validate_data_reg(uint32_t vtype, uint32_t reg)
  * the dispatcher), false when the register is valid and execution may
  * continue - mirroring rvv_require_operable's caller contract.
  */
-static inline bool rvv_check_data_reg(riscv_t *rv, uint32_t reg)
-{
-    if (rvv_validate_data_reg(rv->csr_vtype, reg))
-        return false;
-    rvv_trap_illegal_state(rv, 0);
-    return true;
-}
+#define rvv_check_data_reg(rv_, reg_)                                  \
+    ({                                                                 \
+        riscv_t *__crv = (rv_);                                        \
+        bool __bad = !rvv_validate_data_reg(__crv->csr_vtype, (reg_)); \
+        if (__bad)                                                     \
+            rvv_trap_illegal_state(__crv, 0);                          \
+        __bad;                                                         \
+    })
 
 static inline bool rvv_validate_reg_span(uint32_t reg, uint32_t span)
 {
@@ -688,36 +687,34 @@ static inline bool rvv_operands_illegal(riscv_t *rv, const rv_insn_t *ir)
 
 static int rvv_exec_sew64(riscv_t *rv, const rv_insn_t *ir);
 
-/* The common prologue: raise illegal-instruction for a bad vtype or operand
+/* The common prologue: report illegal-instruction for a bad vtype or operand
  * rule, and with SEW=64 run the opcodes whose element handling is 64 bits
- * wide. Returns true when the handler must stop, which includes a trap.
+ * wide. Returns RVV_EXEC_TRAP without raising it, so that
+ * rvv_require_operable() can raise it with the handler's cycle count.
+ * Per V 1.0 §3.5 every standard vector instruction is resumable from vstart,
+ * so a non-zero vstart is not illegal here: a trap-resume sequence re-executes
+ * the faulted instruction from where it left off.
  */
 static inline int rvv_prologue(riscv_t *rv, const rv_insn_t *ir)
 {
-    int done;
-
-    if (rvv_require_valid_operable(rv))
+    if (!rvv_require_valid_state(rv) || rvv_operands_illegal(rv, ir))
         return RVV_EXEC_TRAP;
-    if (rvv_operands_illegal(rv, ir)) {
-        rvv_trap_illegal_state(rv, 0);
-        return RVV_EXEC_TRAP;
-    }
     if (rvv_sew_bits(rv->csr_vtype) != 64)
         return RVV_EXEC_CONT;
-    done = rvv_exec_sew64(rv, ir);
-    if (done == RVV_EXEC_TRAP)
-        rvv_trap_illegal_state(rv, 0);
-    return done;
+    return rvv_exec_sew64(rv, ir);
 }
 
 /* Handlers start with rvv_require_operable(rv, ir) and return false when it
- * is true. A SEW=64 instruction that ran skips the rest of the handler.
+ * is true, with the trap raised. A SEW=64 instruction that ran skips the
+ * rest of the handler.
  */
 #define rvv_require_operable(rv_, ir_)        \
     ({                                        \
         int __r = rvv_prologue((rv_), (ir_)); \
         if (__r == RVV_EXEC_DONE)             \
             goto nextop;                      \
+        if (__r == RVV_EXEC_TRAP)             \
+            rvv_trap_illegal_state((rv_), 0); \
         __r == RVV_EXEC_TRAP;                 \
     })
 
@@ -785,7 +782,8 @@ static inline uint32_t rvv_whole_reg_bytes(const riscv_t *rv, uint32_t nregs)
  * i.e. all VLEN bits each, as if EEW=SEW and EMUL=NREG. The effective
  * length is evl = NREG * VLEN/SEW; unlike most instructions the guard is
  * vstart >= evl rather than vstart >= vl. vd == vs2 is an architectural
- * NOP.
+ * NOP. Returns false for an illegal register group; the handler raises the
+ * trap.
  */
 static inline bool rvv_exec_whole_reg_move(riscv_t *rv,
                                            const rv_insn_t *ir,
@@ -796,7 +794,7 @@ static inline bool rvv_exec_whole_reg_move(riscv_t *rv,
 
     if (!rvv_validate_reg_span(ir->vd, nregs) ||
         !rvv_validate_reg_span(ir->vs2, nregs))
-        return rvv_trap_illegal_state(rv, 0);
+        return false;
 
     evl = nregs * ((uint32_t) VLEN / sew_bits);
     if (rv->csr_vstart < evl && ir->vd != ir->vs2) {
@@ -1065,7 +1063,7 @@ static inline bool rvv_segment_unit_stride_load(riscv_t *rv,
 #endif
 
     if (!rvv_eew_reg_span(rv, eew, &field_span))
-        return rvv_trap_illegal_state(rv, 0);
+        return rvv_raise_illegal(rv, 0);
 
     for (uint32_t elem = rv->csr_vstart; elem < rv->csr_vl; elem++) {
         uint32_t elem_addr;
@@ -1132,7 +1130,7 @@ static inline bool rvv_segment_unit_stride_store(riscv_t *rv,
     uint32_t seg_stride = nf * (eew >> 3);
 
     if (!rvv_eew_reg_span(rv, eew, &field_span)) {
-        rvv_trap_illegal_state(rv, 0);
+        rvv_raise_illegal(rv, 0);
         return false;
     }
 
@@ -1171,7 +1169,7 @@ static inline bool rvv_segment_strided_load(riscv_t *rv,
     uint64_t staged[8];
 
     if (!rvv_eew_reg_span(rv, eew, &field_span)) {
-        rvv_trap_illegal_state(rv, 0);
+        rvv_raise_illegal(rv, 0);
         return false;
     }
 
@@ -1217,7 +1215,7 @@ static inline bool rvv_segment_strided_store(riscv_t *rv,
     int32_t stride = (int32_t) rv->X[ir->rs2];
 
     if (!rvv_eew_reg_span(rv, eew, &field_span)) {
-        rvv_trap_illegal_state(rv, 0);
+        rvv_raise_illegal(rv, 0);
         return false;
     }
 
@@ -1337,7 +1335,9 @@ static inline bool rvv_segment_indexed_store(riscv_t *rv,
  * Trap propagation: every helper returns bool. A false return means the
  * helper either raised illegal-instruction or stopped at a memory fault
  * with rv->csr_vstart left at the faulting segment for resume. The macro
- * propagates return false to the dispatcher.
+ * propagates return false to the dispatcher. Each macro checks the EEW
+ * register span before calling its helper, so the helpers' own span check,
+ * which raises without syncing the cycle count, is only a safeguard.
  */
 #define RVV_SEGMENT_UNIT_STRIDE_LOAD_OP(name, nf_value, fault_first)       \
     RVOP(name, {                                                           \
@@ -6847,28 +6847,28 @@ RVOP(vmv1r_v, {
     if (rvv_require_operable(rv, ir))
         return false;
     if (!rvv_exec_whole_reg_move(rv, ir, 1))
-        return false;
+        return rvv_trap_illegal_state(rv, 0);
 })
 
 RVOP(vmv2r_v, {
     if (rvv_require_operable(rv, ir))
         return false;
     if (!rvv_exec_whole_reg_move(rv, ir, 2))
-        return false;
+        return rvv_trap_illegal_state(rv, 0);
 })
 
 RVOP(vmv4r_v, {
     if (rvv_require_operable(rv, ir))
         return false;
     if (!rvv_exec_whole_reg_move(rv, ir, 4))
-        return false;
+        return rvv_trap_illegal_state(rv, 0);
 })
 
 RVOP(vmv8r_v, {
     if (rvv_require_operable(rv, ir))
         return false;
     if (!rvv_exec_whole_reg_move(rv, ir, 8))
-        return false;
+        return rvv_trap_illegal_state(rv, 0);
 })
 
 RVOP(vmv_x_s, {
@@ -6976,11 +6976,11 @@ static inline bool rvv_exec_int_extend(riscv_t *rv,
      * rejects e.g. vzext.vf8 at SEW=32 (V 1.0 §11.3).
      */
     if (src_bits < 8)
-        return rvv_trap_illegal_state(rv, 0);
+        return false;
     if (!rvv_eew_reg_span(rv, src_bits, &src_span) ||
         !rvv_validate_data_reg(rv->csr_vtype, ir->vd) ||
         !rvv_validate_eew_reg(rv, src_bits, ir->vs2))
-        return rvv_trap_illegal_state(rv, 0);
+        return false;
     /* Per V 1.0 §5.2, a destination whose EEW exceeds the source EEW may
      * overlap the source only when the source EMUL is at least 1 and the
      * overlap sits in the HIGHEST-numbered part of the destination group
@@ -6991,7 +6991,7 @@ static inline bool rvv_exec_int_extend(riscv_t *rv,
      */
     if (rvv_reg_spans_overlap(ir->vd, dest_span, ir->vs2, src_span) &&
         (src_emul_below_one || ((ir->vs2 + src_span) != (ir->vd + dest_span))))
-        return rvv_trap_illegal_state(rv, 0);
+        return false;
 
     for (uint32_t elem = rv->csr_vstart; elem < rv->csr_vl; elem++) {
         uint64_t value;
@@ -7020,7 +7020,7 @@ static inline bool rvv_exec_int_extend(riscv_t *rv,
         if (rvv_require_operable(rv, ir))                    \
             return false;                                    \
         if (!rvv_exec_int_extend(rv, ir, factor, is_signed)) \
-            return false;                                    \
+            return rvv_trap_illegal_state(rv, 0);            \
     })
 
 RVV_INT_EXTEND_OP(vzext_vf2, 2, false)

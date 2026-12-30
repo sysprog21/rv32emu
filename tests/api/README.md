@@ -1,7 +1,7 @@
 # Public API tests
 
 These host tests include only `include/rv32emu.h` and standard headers. Their
-build rules deliberately omit `-Isrc` and the core's forced `common.h` include,
+build rules deliberately omit `-iquote src` and the core's forced `common.h` include,
 so accidental dependencies on private configuration or structures fail to build.
 
 - `test-api.c` builds a small ELF without a cross compiler and checks creation,

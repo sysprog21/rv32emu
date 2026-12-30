@@ -809,7 +809,7 @@ NODE ?= $(or $(EMSDK_NODE),node)
 JIT_WASM_NODE_FLAGS = $(shell $(NODE) --experimental-wasm-return-call -e 0 \
     >/dev/null 2>&1 && echo --experimental-wasm-return-call)
 JIT_WASM_TEST_FLAGS = -std=gnu11 -O2 -Wall -Wextra -Werror \
-    -include src/common.h -Isrc -DRV32_FEATURE_JIT=1 -DRV32_FEATURE_EXT_F=0 \
+    -include src/common.h -iquote src -DRV32_FEATURE_JIT=1 -DRV32_FEATURE_EXT_F=0 \
     -sALLOW_MEMORY_GROWTH=1 $(WASM_JIT_LINK_FLAGS)
 
 # Build and run one fixture layout: $(1) is the output suffix, $(2) the

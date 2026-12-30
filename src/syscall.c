@@ -83,7 +83,7 @@ static const char *get_mode_str(uint32_t flags, uint32_t mode UNUSED)
     case O_WRONLY:
         return "wb";
     case O_RDWR:
-        return "a+";
+        return "a+b";
     default:
         return NULL;
     }

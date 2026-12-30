@@ -473,6 +473,24 @@ static inline void check_tohost_write(riscv_t *rv,
         }                                                          \
     } while (0)
 
+/* F leaves the behavior of an instruction that depends on the rounding mode
+ * reserved when its static rm is 5 or 6, or when rm is 7 (dynamic) and frm
+ * holds 5-7. Trapping is a valid choice and the one rv32emu makes: raise an
+ * illegal-instruction trap before touching any state so the instruction is
+ * precise. Only the interpreter checks this; a JIT tier that translates FP
+ * instructions must test frm at run time, as frm can change after translation.
+ */
+#define RV_SET_ROUNDING_MODE(rm)                               \
+    do {                                                       \
+        if (unlikely(!set_rounding_mode(rv, (rm)))) {          \
+            rv->compressed = false;                            \
+            rv->csr_cycle = cycle;                             \
+            rv->PC = PC;                                       \
+            SET_CAUSE_AND_TVAL_THEN_TRAP(rv, ILLEGAL_INSN, 0); \
+            return false;                                      \
+        }                                                      \
+    } while (0)
+
 /* FIXME: use more precise methods for updating time, e.g., RTC */
 #if RV32_HAS(Zicsr)
 static inline void update_time(riscv_t *rv)

@@ -946,7 +946,8 @@ static uint64_t rvv64_u_rec7(riscv_t *rv, uint64_t bits)
 }
 
 /* A float result under the usual mask and tail policies, with the rounding
- * mode and exception flags handled around it.
+ * mode and exception flags handled around it. Every float operation traps on
+ * a reserved frm, as at SEW=32; see rvv_fp_begin().
  */
 static int rvv64_fp_arith(riscv_t *rv,
                           const rv_insn_t *ir,
@@ -956,7 +957,8 @@ static int rvv64_fp_arith(riscv_t *rv,
     if (!rvv64_group_ok(rv, ir->vd) || !rvv64_group_ok(rv, ir->vs2) ||
         (form == RVV64_VV && !rvv64_group_ok(rv, ir->vs1)))
         return RVV_EXEC_TRAP;
-    rvv_fp_begin_round(rv);
+    if (!rvv_fp_begin(rv))
+        return RVV_EXEC_TRAP;
     rvv64_exec_arith(rv, ir, ir->vd, form, fn);
     set_fflag(rv);
     return RVV_EXEC_DONE;
@@ -970,17 +972,15 @@ static int rvv64_fp_compare(riscv_t *rv,
     if (!rvv64_group_ok(rv, ir->vs2) ||
         (form == RVV64_VV && !rvv64_group_ok(rv, ir->vs1)))
         return RVV_EXEC_TRAP;
-    rvv_fp_begin_flags();
+    if (!rvv_fp_begin(rv))
+        return RVV_EXEC_TRAP;
     rvv64_exec_compare(rv, ir, form, cmp);
     set_fflag(rv);
     return RVV_EXEC_DONE;
 }
 
 /* A one-operand float operation: vs2 in, vd out. */
-static int rvv64_fp_unary(riscv_t *rv,
-                          const rv_insn_t *ir,
-                          rvv64_unary_fn fn,
-                          bool dynamic_round)
+static int rvv64_fp_unary(riscv_t *rv, const rv_insn_t *ir, rvv64_unary_fn fn)
 {
     uint32_t vlmax = rvv_vlmax(rv->csr_vtype);
     uint8_t vma = (rv->csr_vtype >> 7) & 0x1;
@@ -988,10 +988,8 @@ static int rvv64_fp_unary(riscv_t *rv,
 
     if (!rvv64_group_ok(rv, ir->vd) || !rvv64_group_ok(rv, ir->vs2))
         return RVV_EXEC_TRAP;
-    if (dynamic_round)
-        rvv_fp_begin_round(rv);
-    else
-        rvv_fp_begin_flags();
+    if (!rvv_fp_begin(rv))
+        return RVV_EXEC_TRAP;
     for (uint32_t elem = rv->csr_vstart; elem < rv->csr_vl; elem++) {
         if (!rvv_mask_enabled_for_elem(rv, ir, elem)) {
             if (vma)
@@ -1009,17 +1007,12 @@ static int rvv64_fp_unary(riscv_t *rv,
     return RVV_EXEC_DONE;
 }
 
-static int rvv64_fp_reduction(riscv_t *rv,
-                              const rv_insn_t *ir,
-                              rvv64_fn fn,
-                              bool rounds)
+static int rvv64_fp_reduction(riscv_t *rv, const rv_insn_t *ir, rvv64_fn fn)
 {
     if (rv->csr_vstart || !rvv64_group_ok(rv, ir->vs2))
         return RVV_EXEC_TRAP;
-    if (rounds)
-        rvv_fp_begin_round(rv);
-    else
-        rvv_fp_begin_flags();
+    if (!rvv_fp_begin(rv))
+        return RVV_EXEC_TRAP;
     rvv64_exec_reduction(rv, ir, fn);
     set_fflag(rv);
     return RVV_EXEC_DONE;
@@ -1028,6 +1021,8 @@ static int rvv64_fp_reduction(riscv_t *rv,
 static int rvv64_fp_merge(riscv_t *rv, const rv_insn_t *ir, bool move)
 {
     if (!rvv64_group_ok(rv, ir->vd) || (!move && !rvv64_group_ok(rv, ir->vs2)))
+        return RVV_EXEC_TRAP;
+    if (!rvv_fp_begin(rv))
         return RVV_EXEC_TRAP;
     rvv64_exec_merge(rv, ir, RVV64_VF, move);
     return RVV_EXEC_DONE;
@@ -1137,52 +1132,60 @@ static int rvv_exec_sew64_fp(riscv_t *rv, const rv_insn_t *ir)
         V64_FCMP(VF, fge);
 
     case rv_insn_vfsqrt_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_sqrt, true);
+        return rvv64_fp_unary(rv, ir, rvv64_u_sqrt);
     case rv_insn_vfrsqrt7_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_rsqrt7, false);
+        return rvv64_fp_unary(rv, ir, rvv64_u_rsqrt7);
     case rv_insn_vfrec7_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_rec7, true);
+        return rvv64_fp_unary(rv, ir, rvv64_u_rec7);
     case rv_insn_vfclass_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_class, false);
+        return rvv64_fp_unary(rv, ir, rvv64_u_class);
     case rv_insn_vfcvt_xu_f_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_xu, true);
+        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_xu);
     case rv_insn_vfcvt_x_f_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_x, true);
+        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_x);
     case rv_insn_vfcvt_rtz_xu_f_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_rtz_xu, false);
+        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_rtz_xu);
     case rv_insn_vfcvt_rtz_x_f_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_rtz_x, false);
+        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_rtz_x);
     case rv_insn_vfcvt_f_xu_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_f_xu, true);
+        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_f_xu);
     case rv_insn_vfcvt_f_x_v:
-        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_f_x, true);
+        return rvv64_fp_unary(rv, ir, rvv64_u_cvt_f_x);
 
     case rv_insn_vfmerge_vfm:
         return rvv64_fp_merge(rv, ir, false);
     case rv_insn_vfmv_v_f:
         return rvv64_fp_merge(rv, ir, true);
     case rv_insn_vfmv_f_s:
+        if (!rvv_fp_begin(rv))
+            return RVV_EXEC_TRAP;
         f64_set(rv, ir->rd, rvv64_f(rvv64_get(rv, ir->vs2, 0)));
         rv->csr_vstart = 0;
         return RVV_EXEC_DONE;
     case rv_insn_vfmv_s_f:
+        if (!rvv_fp_begin(rv))
+            return RVV_EXEC_TRAP;
         if (rv->csr_vstart < rv->csr_vl)
             rvv64_set(rv, ir->vd, 0, f64_reg(rv, ir->rs1).v);
         rv->csr_vstart = 0;
         return RVV_EXEC_DONE;
 
     case rv_insn_vfslide1up_vf:
+        if (!rvv_fp_begin(rv))
+            return RVV_EXEC_TRAP;
         return rvv64_slide(rv, ir, true, true, 1, f64_reg(rv, ir->rs1).v);
     case rv_insn_vfslide1down_vf:
+        if (!rvv_fp_begin(rv))
+            return RVV_EXEC_TRAP;
         return rvv64_slide(rv, ir, false, true, 1, f64_reg(rv, ir->rs1).v);
 
     case rv_insn_vfredusum_vs:
     case rv_insn_vfredosum_vs:
-        return rvv64_fp_reduction(rv, ir, rvv64_op_fadd, true);
+        return rvv64_fp_reduction(rv, ir, rvv64_op_fadd);
     case rv_insn_vfredmin_vs:
-        return rvv64_fp_reduction(rv, ir, rvv64_op_fmin, false);
+        return rvv64_fp_reduction(rv, ir, rvv64_op_fmin);
     case rv_insn_vfredmax_vs:
-        return rvv64_fp_reduction(rv, ir, rvv64_op_fmax, false);
+        return rvv64_fp_reduction(rv, ir, rvv64_op_fmax);
     default:
         return RVV_EXEC_CONT;
     }

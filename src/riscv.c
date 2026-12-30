@@ -2291,6 +2291,7 @@ bool rv_cold_reboot(riscv_t *rv, riscv_word_t pc)
 
     /* clear the block map for the first cold boot or reboot */
     block_map_clear(rv);
+    rv->need_clear_block_map = false;
 #else
     if (!rv_init_jit(rv))
         goto fail_mpool;

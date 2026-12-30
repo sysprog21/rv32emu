@@ -7,7 +7,8 @@ so accidental dependencies on private configuration or structures fail to build.
 - `test-api.c` builds a small ELF without a cross compiler and checks creation,
   load failure/retry, options and argument limits, guest argument ownership,
   register/PC access, memory boundaries and failure atomicity, halted states,
-  repeated lifecycle operations, and yielding/redirecting a hot loop.
+  repeated lifecycle operations, yielding/redirecting a hot loop, and guest
+  syscalls serviced by the host.
 - `test-cxx.cc` checks standalone/repeated inclusion and C linkage from C++11.
 - `check-symbols.py` checks Linux hosts linked with `--export-dynamic`: all
   public entry points remain exported while core and SoftFloat symbols stay

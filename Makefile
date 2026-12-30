@@ -64,7 +64,7 @@ CFLAGS = -std=gnu11 $(KCONFIG_CFLAGS) -Wall -Wextra -Werror
 # extern at each use site, and an empty parameter list must not stand in for
 # (void), which would disable argument checking.
 CFLAGS += -Wmissing-prototypes -Wstrict-prototypes
-CFLAGS += -Wno-unused-label -include src/common.h -Isrc/ $(CFLAGS_NO_CET)
+CFLAGS += -Wno-unused-label -include src/common.h -iquote src $(CFLAGS_NO_CET)
 # Internal cross-TU symbols must not become host DSO exports. WebAssembly
 # retains its explicit Emscripten export configuration.
 NATIVE_VISIBILITY :=
